@@ -1,0 +1,9 @@
+/target
+/target-*/
+/dist/
+/models/
+/.envrc
+.direnv/
+result
+/.claude/worktrees/
+/.claude/.cc-writes/

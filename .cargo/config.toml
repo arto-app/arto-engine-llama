@@ -1,0 +1,8 @@
+# Link the Microsoft C runtime in. A default MSVC build imports
+# VCRUNTIME140.dll, which arrives with the Visual C++ redistributable rather
+# than with Windows, and Arto fetches this executable with nothing beside it.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
