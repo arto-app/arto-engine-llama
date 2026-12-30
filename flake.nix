@@ -48,6 +48,7 @@
         pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
           pkgs.vulkan-headers
           pkgs.vulkan-loader
+          pkgs.spirv-headers
         ];
       # The CPU floor, as scripts/build.sh sets it: see src/floor.rs.
       floorFor =
