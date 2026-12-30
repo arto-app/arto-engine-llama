@@ -88,7 +88,7 @@ impl Engine {
     /// notification.
     pub async fn start(
         executable: impl AsRef<Path>,
-        device: DeviceChoice,
+        device: Device,
         on_progress: impl Fn(ProgressParams) + Send + 'static,
     ) -> Result<Self, ClientError> {
         let mut child = Command::new(executable.as_ref())
@@ -203,7 +203,7 @@ impl Client {
         Self { inner }
     }
 
-    pub async fn initialize(&self, device: DeviceChoice) -> Result<InitializeResult, ClientError> {
+    pub async fn initialize(&self, device: Device) -> Result<InitializeResult, ClientError> {
         let params = InitializeParams {
             protocol_version: PROTOCOL_VERSION,
             device,
@@ -274,7 +274,7 @@ impl Client {
         direction: Direction,
         texts: Vec<String>,
         timeout: Duration,
-    ) -> Result<Vec<String>, ClientError> {
+    ) -> Result<Vec<protocol::Answer>, ClientError> {
         let params = TranslateParams {
             model: Some(model.to_string()),
             direction,
@@ -298,7 +298,7 @@ impl Client {
             context_length,
             texts,
         };
-        let result: ChatResult = self.ask(CHAT, &params, timeout).await?;
+        let result: TextsResult = self.ask(CHAT, &params, timeout).await?;
         Ok(result.texts)
     }
 }

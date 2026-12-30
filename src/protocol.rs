@@ -29,8 +29,9 @@ pub const EXIT: &str = "exit";
 
 /// The model file cannot be read, or is not a model this engine loads.
 pub const MODEL_UNAVAILABLE: i64 = -32020;
-/// The engine's backend is not available: no GPU this build can use.
-pub const BACKEND_UNAVAILABLE: i64 = -32021;
+/// No device can run the model: no GPU this build can use, and no CPU
+/// backend to fall back on.
+pub const DEVICE_UNAVAILABLE: i64 = -32021;
 /// The model produced no usable answer for a text.
 pub const INVALID_OUTPUT: i64 = -32022;
 /// Inference itself failed.
@@ -48,13 +49,13 @@ pub struct InitializeParams {
     /// Which device may run the model. Arto asks for the CPU after an
     /// engine on the GPU went down.
     #[serde(default)]
-    pub device: DeviceChoice,
+    pub device: Device,
 }
 
 /// Which device inference may run on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum DeviceChoice {
+pub enum Device {
     /// The first GPU, and the CPU when there is none or the GPU fails.
     #[default]
     Auto,
@@ -69,7 +70,7 @@ pub struct InitializeResult {
     pub capabilities: Capabilities,
     /// The devices inference can run on, the one it will use first.
     #[serde(default)]
-    pub devices: Vec<Device>,
+    pub devices: Vec<DeviceInfo>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -125,7 +126,7 @@ pub enum ModelFile {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Device {
+pub struct DeviceInfo {
     pub name: String,
     pub description: String,
     pub backend: String,
@@ -193,21 +194,15 @@ pub struct ChatParams {
     pub texts: Vec<String>,
 }
 
-/// The translations, one for each text and in the same order; a text
-/// without one fails the request, as Arto's in-process engine did.
+/// What [`TRANSLATE`] and [`CHAT`] answer: one entry for each text, in the
+/// same order. A text that ends without an answer takes nothing from the
+/// others; the request as a whole fails only for what no text can answer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TextsResult {
-    pub texts: Vec<String>,
-}
-
-/// The chat answers, one entry for each text and in the same order: a
-/// text that ends without an answer takes nothing from the others.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ChatResult {
     pub texts: Vec<Answer>,
 }
 
-/// A chat answer, or why there is none.
+/// An answer, or why there is none.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Answer {
@@ -215,7 +210,7 @@ pub enum Answer {
     Failed { error: AnswerError },
 }
 
-/// Why a text has no answer, with the codes of the table above.
+/// Why a text has no answer, with the codes of this protocol.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AnswerError {
     pub code: i64,
@@ -257,10 +252,10 @@ mod tests {
     #[test]
     fn initialize_chooses_the_gpu_unless_told_otherwise() {
         let params: InitializeParams = serde_json::from_str(r#"{"protocolVersion":1}"#).unwrap();
-        assert_eq!(params.device, DeviceChoice::Auto);
+        assert_eq!(params.device, Device::Auto);
         let params: InitializeParams =
             serde_json::from_str(r#"{"protocolVersion":1,"device":"cpu"}"#).unwrap();
-        assert_eq!(params.device, DeviceChoice::Cpu);
+        assert_eq!(params.device, Device::Cpu);
         assert_eq!(
             serde_json::to_string(&params).unwrap(),
             r#"{"protocolVersion":1,"device":"cpu"}"#

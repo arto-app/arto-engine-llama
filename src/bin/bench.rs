@@ -7,7 +7,7 @@
 
 use arto_engine_llama::client::{ClientError, Engine};
 use arto_engine_llama::inference::{self, TRANSLATIONS_IN_FLIGHT, Task};
-use arto_engine_llama::protocol::{DeviceChoice, Direction, Switch};
+use arto_engine_llama::protocol::{Answer, Device, Direction, Switch};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -19,10 +19,11 @@ struct Options {
     document: PathBuf,
     executable: PathBuf,
     mode: String,
+    task: Task,
     runs: usize,
     out: PathBuf,
     timeout: Duration,
-    device: DeviceChoice,
+    device: Device,
     /// How many of the document's texts to use; all of them when `None`.
     limit: Option<usize>,
 }
@@ -33,10 +34,11 @@ fn options() -> Options {
         document: PathBuf::new(),
         executable: PathBuf::from("target/release/arto-engine-llama"),
         mode: "engine".to_string(),
+        task: translate(),
         runs: 3,
         out: PathBuf::from("bench-out"),
         timeout: Duration::from_secs(120),
-        device: DeviceChoice::Auto,
+        device: Device::Auto,
         limit: None,
     };
     let mut args = std::env::args().skip(1);
@@ -47,6 +49,13 @@ fn options() -> Options {
             "--doc" => options.document = PathBuf::from(value),
             "--engine" => options.executable = PathBuf::from(value),
             "--mode" => options.mode = value,
+            "--task" => {
+                options.task = match value.as_str() {
+                    "translate" => translate(),
+                    "chat" => chat(),
+                    other => panic!("unknown task {other}; translate or chat"),
+                }
+            }
             "--runs" => options.runs = value.parse().expect("a number of runs"),
             "--out" => options.out = PathBuf::from(value),
             "--timeout" => {
@@ -55,8 +64,8 @@ fn options() -> Options {
             "--limit" => options.limit = Some(value.parse().expect("a number of texts")),
             "--device" => {
                 options.device = match value.as_str() {
-                    "auto" => DeviceChoice::Auto,
-                    "cpu" => DeviceChoice::Cpu,
+                    "auto" => Device::Auto,
+                    "cpu" => Device::Cpu,
                     other => panic!("unknown device {other}; auto or cpu"),
                 }
             }
@@ -77,40 +86,56 @@ fn paragraphs(document: &Path) -> Vec<String> {
         .collect()
 }
 
-fn direction() -> Direction {
-    Direction::Switch(Switch::JapaneseEnglish)
+fn translate() -> Task {
+    Task::Translate(Direction::Switch(Switch::JapaneseEnglish))
+}
+
+fn chat() -> Task {
+    Task::Chat {
+        system: Some("Answer in one short sentence.".to_string()),
+        context: None,
+    }
 }
 
 /// How the page asks: one text a request, [`TRANSLATIONS_IN_FLIGHT`] at once.
-trait Translator: Clone + Send + Sync + 'static {
-    fn translate(
+trait Answerer: Clone + Send + Sync + 'static {
+    /// Ask for every text in one request. The outer error is the request's;
+    /// a text without an answer fails alone.
+    fn answer(
         &self,
         texts: Vec<String>,
-    ) -> impl std::future::Future<Output = Result<Vec<String>, String>> + Send;
+    ) -> impl Future<Output = Result<Vec<Result<String, String>>, String>> + Send;
+
+    fn answer_one(&self, text: String) -> impl Future<Output = Result<String, String>> + Send {
+        async move {
+            self.answer(vec![text])
+                .await?
+                .pop()
+                .unwrap_or_else(|| Err("no entry for the text".to_string()))
+        }
+    }
 }
 
 #[derive(Clone)]
 struct InProcess {
     model: String,
+    task: Task,
     timeout: Duration,
 }
 
-impl Translator for InProcess {
-    async fn translate(&self, texts: Vec<String>) -> Result<Vec<String>, String> {
-        tokio::time::timeout(
+impl Answerer for InProcess {
+    async fn answer(&self, texts: Vec<String>) -> Result<Vec<Result<String, String>>, String> {
+        let answers = tokio::time::timeout(
             self.timeout,
-            inference::complete(
-                PathBuf::from(&self.model),
-                Task::Translate(direction()),
-                texts,
-            ),
+            inference::complete(PathBuf::from(&self.model), self.task.clone(), texts),
         )
         .await
         .map_err(|_| "timed out".to_string())?
-        .map_err(|error| error.to_string())?
-        .into_iter()
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+        Ok(answers
+            .into_iter()
+            .map(|answer| answer.map_err(|error| error.to_string()))
+            .collect())
     }
 }
 
@@ -118,15 +143,32 @@ impl Translator for InProcess {
 struct OverProtocol {
     client: arto_engine_llama::client::Client,
     model: String,
+    task: Task,
     timeout: Duration,
 }
 
-impl Translator for OverProtocol {
-    async fn translate(&self, texts: Vec<String>) -> Result<Vec<String>, String> {
-        self.client
-            .translate(&self.model, direction(), texts, self.timeout)
-            .await
-            .map_err(|error| error.to_string())
+impl Answerer for OverProtocol {
+    async fn answer(&self, texts: Vec<String>) -> Result<Vec<Result<String, String>>, String> {
+        let answers = match self.task.clone() {
+            Task::Translate(direction) => {
+                self.client
+                    .translate(&self.model, direction, texts, self.timeout)
+                    .await
+            }
+            Task::Chat { system, context } => {
+                self.client
+                    .chat(&self.model, system, context, texts, self.timeout)
+                    .await
+            }
+        }
+        .map_err(|error| error.to_string())?;
+        Ok(answers
+            .into_iter()
+            .map(|answer| match answer {
+                Answer::Text { text } => Ok(text),
+                Answer::Failed { error } => Err(error.message),
+            })
+            .collect())
     }
 }
 
@@ -136,8 +178,8 @@ struct Page {
     answers: Vec<Result<String, String>>,
 }
 
-/// Translate `texts` as a page does and time it.
-async fn page(translator: &impl Translator, texts: &[String]) -> Page {
+/// Answer `texts` as a page does and time it.
+async fn page(answerer: &impl Answerer, texts: &[String]) -> Page {
     let start = Instant::now();
     let room = Arc::new(Semaphore::new(TRANSLATIONS_IN_FLIGHT));
     let done = Arc::new(AtomicUsize::new(0));
@@ -145,15 +187,15 @@ async fn page(translator: &impl Translator, texts: &[String]) -> Page {
     let tasks: Vec<_> = texts
         .iter()
         .map(|text| {
-            let (translator, text) = (translator.clone(), text.clone());
+            let (answerer, text) = (answerer.clone(), text.clone());
             let (room, done, first) = (room.clone(), done.clone(), first.clone());
             tokio::spawn(async move {
                 let _place = room.acquire().await.expect("the semaphore is open");
-                let answer = translator.translate(vec![text]).await;
+                let answer = answerer.answer_one(text).await;
                 if done.fetch_add(1, Ordering::Relaxed) == 0 {
                     *first.lock().unwrap() = Some(start.elapsed());
                 }
-                answer.map(|mut texts| texts.remove(0))
+                answer
             })
         })
         .collect();
@@ -188,11 +230,19 @@ fn peak_rss_self() -> u64 {
     0
 }
 
+fn paragraph(text: &str) -> String {
+    text.lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn record(out: &Path, name: &str, answers: &[Result<String, String>]) {
     let text: Vec<String> = answers
         .iter()
         .map(|answer| match answer {
-            Ok(text) => text.clone(),
+            // A blank line separates the answers, so none may hold one.
+            Ok(text) => paragraph(text),
             Err(error) => format!("<error: {error}>"),
         })
         .collect();
@@ -203,9 +253,9 @@ fn ms(duration: Duration) -> f64 {
     duration.as_secs_f64() * 1000.0
 }
 
-async fn measure(translator: impl Translator, options: &Options, texts: &[String], cold: Duration) {
+async fn measure(answerer: impl Answerer, options: &Options, texts: &[String], cold: Duration) {
     for run in 1..=options.runs {
-        let page = page(&translator, texts).await;
+        let page = page(&answerer, texts).await;
         let failed = page.answers.iter().filter(|answer| answer.is_err()).count();
         println!(
             "{}",
@@ -224,12 +274,9 @@ async fn measure(translator: impl Translator, options: &Options, texts: &[String
     // Every text in one request: the batches are filled the same way every
     // time, whatever the transport, so the outputs can be compared exactly.
     let start = Instant::now();
-    let answers = translator.translate(texts.to_vec()).await;
+    let answers = answerer.answer(texts.to_vec()).await;
     let elapsed = start.elapsed();
-    let answers: Vec<Result<String, String>> = match answers {
-        Ok(texts) => texts.into_iter().map(Ok).collect(),
-        Err(error) => vec![Err(error)],
-    };
+    let answers = answers.unwrap_or_else(|error| vec![Err(error)]);
     println!(
         "{}",
         serde_json::json!({"mode": options.mode, "run": "all-in-one", "texts": texts.len(), "totalMs": ms(elapsed), "failed": answers.iter().filter(|answer| answer.is_err()).count()})
@@ -249,20 +296,21 @@ async fn main() {
     if let Some(limit) = options.limit {
         texts.truncate(limit);
     }
-    let warm_up = vec!["This is a warm-up translation.".to_string()];
+    let warm_up = "This is a warm-up translation.".to_string();
     match options.mode.as_str() {
         "inproc" => {
-            let translator = InProcess {
+            let answerer = InProcess {
                 model: options.model.clone(),
+                task: options.task.clone(),
                 timeout: options.timeout,
             };
             let start = Instant::now();
-            translator
-                .translate(warm_up)
+            answerer
+                .answer_one(warm_up)
                 .await
-                .expect("the warm-up translates");
+                .expect("the warm-up is answered");
             let cold = start.elapsed();
-            measure(translator, &options, &texts, cold).await;
+            measure(answerer, &options, &texts, cold).await;
             println!(
                 "{}",
                 serde_json::json!({"mode": "inproc", "peakRssBytes": peak_rss_self()})
@@ -280,15 +328,16 @@ async fn main() {
                 .expect("the engine starts")
             };
             let started = start.elapsed();
-            let translator = OverProtocol {
+            let answerer = OverProtocol {
                 client: engine.client.clone(),
                 model: options.model.clone(),
+                task: options.task.clone(),
                 timeout: options.timeout,
             };
-            translator
-                .translate(warm_up)
+            answerer
+                .answer_one(warm_up)
                 .await
-                .expect("the warm-up translates");
+                .expect("the warm-up is answered");
             let cold = start.elapsed();
             println!(
                 "{}",
@@ -299,7 +348,7 @@ async fn main() {
                     "devices": engine.info.devices,
                 })
             );
-            measure(translator, &options, &texts, cold).await;
+            measure(answerer, &options, &texts, cold).await;
             let peak = engine.stop();
             println!(
                 "{}",
@@ -310,27 +359,28 @@ async fn main() {
             let engine = Engine::start(&options.executable, options.device, |_| {})
                 .await
                 .expect("the engine starts");
-            let translator = OverProtocol {
+            let answerer = OverProtocol {
                 client: engine.client.clone(),
                 model: options.model.clone(),
+                task: options.task.clone(),
                 timeout: options.timeout,
             };
-            translator
-                .translate(warm_up)
+            answerer
+                .answer_one(warm_up)
                 .await
-                .expect("the warm-up translates");
+                .expect("the warm-up is answered");
             let killer = {
-                let engine_client = translator.clone();
+                let engine_client = answerer.clone();
                 tokio::spawn(async move {
                     // Let the page get going, then take the engine away.
-                    let probe = engine_client.translate(vec![texts_sample()]).await;
+                    let probe = engine_client.answer_one(texts_sample()).await;
                     probe.is_ok()
                 })
             };
             let page_task = {
-                let translator = translator.clone();
+                let answerer = answerer.clone();
                 let texts = texts.clone();
-                tokio::spawn(async move { page(&translator, &texts).await })
+                tokio::spawn(async move { page(&answerer, &texts).await })
             };
             assert!(killer.await.unwrap());
             let killed_at = Instant::now();
@@ -348,7 +398,7 @@ async fn main() {
                     matches!(answer, Err(message) if message == &ClientError::Disconnected.to_string())
                 })
                 .count();
-            let after = translator.translate(vec![texts_sample()]).await;
+            let after = answerer.answer_one(texts_sample()).await;
             println!(
                 "{}",
                 serde_json::json!({
@@ -362,24 +412,25 @@ async fn main() {
             let engine = Engine::start(&options.executable, options.device, |_| {})
                 .await
                 .expect("the engine starts");
-            let translator = OverProtocol {
+            let answerer = OverProtocol {
                 client: engine.client.clone(),
                 model: options.model.clone(),
+                task: options.task.clone(),
                 timeout: options.timeout,
             };
-            translator
-                .translate(warm_up)
+            answerer
+                .answer_one(warm_up)
                 .await
-                .expect("the warm-up translates");
+                .expect("the warm-up is answered");
             let start = Instant::now();
             let room = Arc::new(Semaphore::new(TRANSLATIONS_IN_FLIGHT));
             let tasks: Vec<_> = texts
                 .iter()
                 .map(|text| {
-                    let (translator, text, room) = (translator.clone(), text.clone(), room.clone());
+                    let (answerer, text, room) = (answerer.clone(), text.clone(), room.clone());
                     tokio::spawn(async move {
                         let _place = room.acquire().await.unwrap();
-                        translator.translate(vec![text]).await
+                        answerer.answer_one(text).await
                     })
                 })
                 .collect();
@@ -404,7 +455,7 @@ async fn main() {
                 }
             }
             let total = start.elapsed();
-            let after = translator.translate(vec![texts_sample()]).await;
+            let after = answerer.answer_one(texts_sample()).await;
             println!(
                 "{}",
                 serde_json::json!({

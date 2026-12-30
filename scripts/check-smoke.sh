@@ -1,12 +1,17 @@
 #!/bin/sh
-# Judge a smoke run of bench: every text answered, on the CPU, and the
-# answers are Japanese (the document is English).
+# Judge a smoke run of bench: every text answered, on the CPU. Translations
+# must be Japanese (the document is English); chat answers may be in any
+# language.
 #
-#   scripts/check-smoke.sh <bench --out dir> <texts>
+#   scripts/check-smoke.sh <bench --out dir> <texts> [translate|chat]
 set -eu
-out=$1; texts=$2
+out=$1; texts=$2; task=${3:-translate}
+case $task in
+  translate|chat) ;;
+  *) echo "check-smoke: unknown task $task; translate or chat" >&2; exit 2 ;;
+esac
 perl -MJSON::PP -CSD -e '
-  my ($out, $texts) = @ARGV;
+  my ($out, $texts, $task) = @ARGV;
   my @problems;
   open my $summary, "<", "$out/summary.jsonl" or die "no summary in $out";
   my %seen;
@@ -27,9 +32,9 @@ perl -MJSON::PP -CSD -e '
     my @answers = grep { /\S/ } split /\n\n/, $body;
     push @problems, "$file holds " . scalar(@answers) . " answers, not $texts" if @answers != $texts;
     push @problems, "$file holds an error" if $body =~ /<error: /;
-    push @problems, "$file holds no Japanese" unless $body =~ /[\x{3040}-\x{30ff}\x{4e00}-\x{9fff}]/;
+    push @problems, "$file holds no Japanese" if $task eq "translate" and $body !~ /[\x{3040}-\x{30ff}\x{4e00}-\x{9fff}]/;
   }
   if (@problems) { print STDERR "check-smoke: $_\n" for @problems; exit 1 }
-  print "check-smoke: $texts texts answered on the CPU, in Japanese\n";
-' "$out" "$texts"
+  print "check-smoke: $texts texts answered on the CPU", ($task eq "translate" ? ", in Japanese" : ""), "\n";
+' "$out" "$texts" "$task"
 head -c 600 "$out/engine-run1.txt"

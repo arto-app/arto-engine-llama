@@ -32,7 +32,7 @@ fn send(writer: &SharedWriter, message: &Message) -> std::io::Result<()> {
 fn refusal(error: Error) -> ResponseError {
     let code = match &error {
         Error::ModelUnavailable(_) => MODEL_UNAVAILABLE,
-        Error::BackendUnavailable => BACKEND_UNAVAILABLE,
+        Error::BackendUnavailable => DEVICE_UNAVAILABLE,
         Error::Runtime(_) => INFERENCE_FAILED,
         Error::InvalidOutput => INVALID_OUTPUT,
     };
@@ -50,16 +50,20 @@ fn params<P: DeserializeOwned>(params: Option<serde_json::Value>) -> Result<P, R
 
 /// What the engine is, for `initialize`.
 pub fn describe() -> InitializeResult {
-    let devices: Vec<Device> = llama_cpp_2::list_llama_ggml_backend_devices()
-        .into_iter()
-        .map(|device| Device {
-            name: device.name,
-            description: device.description,
-            backend: device.backend,
-            memory_total: device.memory_total as u64,
-        })
-        .collect();
-    let backend = inference::device()
+    let chosen = inference::device();
+    let devices = used_first(
+        llama_cpp_2::list_llama_ggml_backend_devices(),
+        chosen.as_ref().map(|device| device.index),
+    )
+    .into_iter()
+    .map(|device| DeviceInfo {
+        name: device.name,
+        description: device.description,
+        backend: device.backend,
+        memory_total: device.memory_total as u64,
+    })
+    .collect();
+    let backend = chosen
         .map(|device| backend_name(&device.backend))
         .unwrap_or_else(|| "none".to_string());
     InitializeResult {
@@ -77,6 +81,19 @@ pub fn describe() -> InitializeResult {
         },
         devices,
     }
+}
+
+/// Arto reads the first device as the one the model will load on, so the
+/// chosen one leads the list whatever order ggml found them in; asked for
+/// the CPU, the engine lists the CPU first and any GPU after it.
+fn used_first(
+    mut devices: Vec<llama_cpp_2::LlamaBackendDevice>,
+    chosen: Option<usize>,
+) -> Vec<llama_cpp_2::LlamaBackendDevice> {
+    if let Some(position) = chosen.and_then(|index| devices.iter().position(|d| d.index == index)) {
+        devices[..=position].rotate_right(1);
+    }
+    devices
 }
 
 /// ggml's name for a backend, as the protocol spells it: `metal`, `vulkan`,
@@ -190,7 +207,7 @@ pub fn serve(mut reader: impl BufRead, writer: impl Write + Send + 'static) -> s
                                 data: None,
                             });
                         }
-                        if params.device == DeviceChoice::Cpu {
+                        if params.device == Device::Cpu {
                             inference::restrict_to_cpu();
                         }
                         serde_json::to_value(describe()).map_err(|error| {
@@ -212,7 +229,6 @@ pub fn serve(mut reader: impl BufRead, writer: impl Write + Send + 'static) -> s
             }
             Message::Request(request) => match job(&request) {
                 Ok((model, task, texts)) => {
-                    let per_text = matches!(task, Task::Chat { .. });
                     let (cancel, cancelled) = oneshot::channel();
                     let id = request.id.clone();
                     if let Ok(mut in_flight) = in_flight.lock() {
@@ -225,7 +241,7 @@ pub fn serve(mut reader: impl BufRead, writer: impl Write + Send + 'static) -> s
                             // up: the scheduler sees its reply closed.
                             answers = inference::complete(model, task, texts) => answers
                                 .map_err(refusal)
-                                .and_then(|answers| result_value(answers, per_text)),
+                                .and_then(result_value),
                             _ = cancelled => Err(ResponseError {
                                 code: REQUEST_CANCELLED,
                                 message: "the request was cancelled".to_string(),
@@ -291,34 +307,22 @@ fn job(request: &Request) -> Result<(PathBuf, Task, Vec<String>), ResponseError>
     }
 }
 
-/// The result of a request: chat answers each text on its own, a
-/// translation request is one answer, as Arto's in-process engine gave.
-fn result_value(
-    answers: inference::Answers,
-    per_text: bool,
-) -> Result<serde_json::Value, ResponseError> {
-    let value = if per_text {
-        let texts = answers
-            .into_iter()
-            .map(|answer| match answer {
-                Ok(text) => Answer::Text { text },
-                Err(error) => {
-                    let ResponseError { code, message, .. } = refusal(error);
-                    Answer::Failed {
-                        error: AnswerError { code, message },
-                    }
+/// The result of a request: each text is answered, or refused, on its own.
+fn result_value(answers: inference::Answers) -> Result<serde_json::Value, ResponseError> {
+    let texts = answers
+        .into_iter()
+        .map(|answer| match answer {
+            Ok(text) => Answer::Text { text },
+            Err(error) => {
+                let ResponseError { code, message, .. } = refusal(error);
+                Answer::Failed {
+                    error: AnswerError { code, message },
                 }
-            })
-            .collect();
-        serde_json::to_value(ChatResult { texts })
-    } else {
-        let texts = answers
-            .into_iter()
-            .collect::<Result<Vec<String>, Error>>()
-            .map_err(refusal)?;
-        serde_json::to_value(TextsResult { texts })
-    };
-    value.map_err(|error| ResponseError::new(ErrorCode::InternalError, error.to_string()))
+            }
+        })
+        .collect();
+    serde_json::to_value(TextsResult { texts })
+        .map_err(|error| ResponseError::new(ErrorCode::InternalError, error.to_string()))
 }
 
 /// This engine ships no model, so every request names one.
@@ -333,6 +337,35 @@ fn model_file(model: Option<String>) -> Result<PathBuf, ResponseError> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_device_the_model_loads_on_leads_the_list() {
+        let device = |index: usize, backend: &str| llama_cpp_2::LlamaBackendDevice {
+            index,
+            name: format!("{backend}{index}"),
+            description: String::new(),
+            backend: backend.to_string(),
+            memory_total: 0,
+            memory_free: 0,
+            device_type: llama_cpp_2::LlamaBackendDeviceType::Unknown,
+        };
+        let names = |devices: Vec<llama_cpp_2::LlamaBackendDevice>| {
+            devices.into_iter().map(|d| d.name).collect::<Vec<_>>()
+        };
+        let found = || vec![device(0, "Vulkan"), device(1, "Vulkan"), device(2, "CPU")];
+        assert_eq!(
+            names(used_first(found(), Some(2))),
+            ["CPU2", "Vulkan0", "Vulkan1"]
+        );
+        assert_eq!(
+            names(used_first(found(), Some(0))),
+            ["Vulkan0", "Vulkan1", "CPU2"]
+        );
+        assert_eq!(
+            names(used_first(found(), None)),
+            ["Vulkan0", "Vulkan1", "CPU2"]
+        );
+    }
+
     use super::*;
 
     #[test]
@@ -348,20 +381,15 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_answers_each_text_and_a_translation_fails_whole() {
+    fn a_text_without_an_answer_takes_nothing_from_the_others() {
         let answers: inference::Answers = vec![Ok("yes".to_string()), Err(Error::InvalidOutput)];
-        let chat = result_value(answers.clone(), true).unwrap();
         assert_eq!(
-            chat,
+            result_value(answers).unwrap(),
             serde_json::json!({"texts": [
                 {"text": "yes"},
                 {"error": {"code": INVALID_OUTPUT, "message": Error::InvalidOutput.to_string()}}
             ]})
         );
-        let translation = result_value(answers, false).unwrap_err();
-        assert_eq!(translation.code, INVALID_OUTPUT);
-        let whole = result_value(vec![Ok("yes".to_string())], false).unwrap();
-        assert_eq!(whole, serde_json::json!({"texts": ["yes"]}));
     }
 
     #[test]
