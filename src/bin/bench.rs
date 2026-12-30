@@ -14,8 +14,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 
-const TIMEOUT: Duration = Duration::from_secs(120);
-
 struct Options {
     model: String,
     document: PathBuf,
@@ -23,6 +21,7 @@ struct Options {
     mode: String,
     runs: usize,
     out: PathBuf,
+    timeout: Duration,
 }
 
 fn options() -> Options {
@@ -33,6 +32,7 @@ fn options() -> Options {
         mode: "engine".to_string(),
         runs: 3,
         out: PathBuf::from("bench-out"),
+        timeout: Duration::from_secs(120),
     };
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
@@ -44,6 +44,9 @@ fn options() -> Options {
             "--mode" => options.mode = value,
             "--runs" => options.runs = value.parse().expect("a number of runs"),
             "--out" => options.out = PathBuf::from(value),
+            "--timeout" => {
+                options.timeout = Duration::from_secs(value.parse().expect("a number of seconds"))
+            }
             other => panic!("unknown option {other}"),
         }
     }
@@ -74,13 +77,20 @@ trait Translator: Clone + Send + Sync + 'static {
 }
 
 #[derive(Clone)]
-struct InProcess(String);
+struct InProcess {
+    model: String,
+    timeout: Duration,
+}
 
 impl Translator for InProcess {
     async fn translate(&self, texts: Vec<String>) -> Result<Vec<String>, String> {
         tokio::time::timeout(
-            TIMEOUT,
-            inference::complete(PathBuf::from(&self.0), Task::Translate(direction()), texts),
+            self.timeout,
+            inference::complete(
+                PathBuf::from(&self.model),
+                Task::Translate(direction()),
+                texts,
+            ),
         )
         .await
         .map_err(|_| "timed out".to_string())?
@@ -92,12 +102,13 @@ impl Translator for InProcess {
 struct OverProtocol {
     client: arto_engine_llama::client::Client,
     model: String,
+    timeout: Duration,
 }
 
 impl Translator for OverProtocol {
     async fn translate(&self, texts: Vec<String>) -> Result<Vec<String>, String> {
         self.client
-            .translate(&self.model, direction(), texts, TIMEOUT)
+            .translate(&self.model, direction(), texts, self.timeout)
             .await
             .map_err(|error| error.to_string())
     }
@@ -143,6 +154,7 @@ async fn page(translator: &impl Translator, texts: &[String]) -> Page {
     }
 }
 
+#[cfg(unix)]
 fn peak_rss_self() -> u64 {
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
     // Reading this process's own usage; the struct is written whole.
@@ -153,6 +165,11 @@ fn peak_rss_self() -> u64 {
     #[cfg(not(target_os = "macos"))]
     let bytes = usage.ru_maxrss as u64 * 1024;
     bytes
+}
+
+#[cfg(not(unix))]
+fn peak_rss_self() -> u64 {
+    0
 }
 
 fn record(out: &Path, name: &str, answers: &[Result<String, String>]) {
@@ -216,7 +233,10 @@ async fn main() {
     let warm_up = vec!["This is a warm-up translation.".to_string()];
     match options.mode.as_str() {
         "inproc" => {
-            let translator = InProcess(options.model.clone());
+            let translator = InProcess {
+                model: options.model.clone(),
+                timeout: options.timeout,
+            };
             let start = Instant::now();
             translator
                 .translate(warm_up)
@@ -244,6 +264,7 @@ async fn main() {
             let translator = OverProtocol {
                 client: engine.client.clone(),
                 model: options.model.clone(),
+                timeout: options.timeout,
             };
             translator
                 .translate(warm_up)
@@ -273,6 +294,7 @@ async fn main() {
             let translator = OverProtocol {
                 client: engine.client.clone(),
                 model: options.model.clone(),
+                timeout: options.timeout,
             };
             translator
                 .translate(warm_up)
@@ -324,6 +346,7 @@ async fn main() {
             let translator = OverProtocol {
                 client: engine.client.clone(),
                 model: options.model.clone(),
+                timeout: options.timeout,
             };
             translator
                 .translate(warm_up)
