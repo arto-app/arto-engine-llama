@@ -299,6 +299,9 @@ async fn main() {
     let warm_up = "This is a warm-up translation.".to_string();
     match options.mode.as_str() {
         "inproc" => {
+            if matches!(options.device, Device::Cpu) {
+                inference::restrict_to_cpu();
+            }
             let answerer = InProcess {
                 model: options.model.clone(),
                 task: options.task.clone(),

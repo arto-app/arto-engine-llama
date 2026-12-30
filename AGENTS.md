@@ -97,7 +97,7 @@ Scoped Commits:
 | --- | --- |
 | `engine` | `src/server.rs`, `src/protocol.rs`, `src/main.rs`, `src/lib.rs` |
 | `inference` | `src/inference.rs`, `src/vulkan.rs` |
-| `cpu` | `src/cpu.rs`, `src/floor.rs`, `build.rs`, `cmake/` |
+| `cpu` | `src/cpu.rs`, `src/floor.rs`, `src/cores.rs`, `build.rs`, `cmake/` |
 | `bench` | `src/bin/bench.rs`, `src/client.rs`, `bench/` |
 | `xtask` | `xtask/` |
 | `docs` | `README.md`, `docs/concept.md`, `docs/measurements.md` |

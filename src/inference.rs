@@ -250,6 +250,15 @@ fn worker(mut receiver: mpsc::Receiver<Request>) {
 /// Load the model on the device of the moment; when that is a GPU and the
 /// load fails, on the CPU instead. The flag says whether a GPU holds it.
 fn load(path: &Path) -> Result<(LlamaBackend, LlamaModel, bool), Error> {
+    // A file that is no GGUF model is refused before any device is tried,
+    // so that it is not taken for a GPU failure; and before llama-cpp-2's
+    // debug assertion that the path exists, which would end this thread.
+    if !is_gguf(path) {
+        return Err(Error::ModelUnavailable(format!(
+            "{} is not a GGUF model file",
+            path.display()
+        )));
+    }
     let backend = LlamaBackend::init().map_err(runtime_error)?;
     let chosen = device().ok_or(Error::BackendUnavailable)?;
     match load_on(&backend, path, &chosen) {
@@ -261,6 +270,16 @@ fn load(path: &Path) -> Result<(LlamaBackend, LlamaModel, bool), Error> {
         }
         Err(error) => Err(error),
     }
+}
+
+/// Whether the file begins as every GGUF file does.
+fn is_gguf(path: &Path) -> bool {
+    use std::io::Read;
+    let mut magic = [0u8; 4];
+    std::fs::File::open(path)
+        .and_then(|mut file| file.read_exact(&mut magic))
+        .is_ok()
+        && &magic == b"GGUF"
 }
 
 fn load_on(
@@ -962,8 +981,29 @@ mod tests {
         assert_eq!(seen.lock().unwrap().dropped, 1);
     }
 
+    /// Held by the tests that read or set the process-wide CPU-only flag, so
+    /// that they do not see each other's state.
+    static CPU_FLAG: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    #[test]
+    fn a_file_that_is_no_model_is_refused_before_any_device_is_blamed() {
+        let _flag = CPU_FLAG.blocking_lock();
+        CPU_ONLY.store(false, Ordering::Relaxed);
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing.gguf");
+        assert!(matches!(load(&missing), Err(Error::ModelUnavailable(_))));
+        let junk = dir.path().join("junk.gguf");
+        std::fs::write(&junk, "# not a model").unwrap();
+        assert!(matches!(load(&junk), Err(Error::ModelUnavailable(_))));
+        assert!(!cpu_only(), "the file was at fault, not the GPU");
+        let header = dir.path().join("header.gguf");
+        std::fs::write(&header, "GGUF").unwrap();
+        assert!(is_gguf(&header) && !is_gguf(&junk) && !is_gguf(&missing));
+    }
+
     #[tokio::test]
     async fn a_broken_gpu_hands_its_requests_back_and_the_cpu_is_kept_to() {
+        let _flag = CPU_FLAG.lock().await;
         let (mut fake, seen) = Fake::new(2);
         fake.broken = true;
         let (first, first_answers) = request("m", &["one"]);

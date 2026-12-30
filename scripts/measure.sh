@@ -21,9 +21,12 @@ mkdir -p "$out"
   command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
   command -v system_profiler >/dev/null 2>&1 && system_profiler SPDisplaysDataType 2>/dev/null | head -20
 } > "$out/system.txt" 2>&1 || true
+# Written to the file, not piped through tee: a pipe would hide a failed run
+# behind tee's exit code.
 {
   "$bench" --mode engine --engine "$engine" --model "$model" --doc "$doc" --runs 3 --out "$out" --timeout 900
   "$bench" --mode crash  --engine "$engine" --model "$model" --doc "$doc" --out "$out" --timeout 900
   "$bench" --mode cancel --engine "$engine" --model "$model" --doc "$doc" --out "$out" --timeout 900
-} 2> "$out/stderr.txt" | tee "$out/summary.jsonl"
+} > "$out/summary.jsonl" 2> "$out/stderr.txt"
+cat "$out/summary.jsonl"
 echo "results in $out; send the directory (tar czf $out.tgz $out)"

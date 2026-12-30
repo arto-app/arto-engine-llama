@@ -124,7 +124,6 @@ mod sysfs {
 fn from_system() -> Vec<u32> {
     use windows_sys::Win32::System::SystemInformation::{
         GetLogicalProcessorInformationEx, RelationProcessorCore,
-        SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
     };
 
     let mut size = 0u32;
@@ -145,28 +144,97 @@ fn from_system() -> Vec<u32> {
     if ok == 0 {
         return Vec::new();
     }
-    let mut classes = Vec::new();
-    let mut offset = 0usize;
-    while offset + size_of::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>() <= size as usize {
-        let entry = unsafe {
-            buffer
-                .as_ptr()
-                .cast::<u8>()
-                .add(offset)
-                .cast::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>()
-                .read_unaligned()
-        };
-        if entry.Relationship == RelationProcessorCore {
-            classes.push(u32::from(
-                unsafe { entry.Anonymous.Processor }.EfficiencyClass,
-            ));
+    let bytes = unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), size as usize) };
+    windows::classes(bytes)
+}
+
+/// The records `GetLogicalProcessorInformationEx` writes, one after another,
+/// each as long as its `Size` says: a core's record carries one group mask and
+/// is shorter than the Rust type, whose union holds the longest kind.
+#[cfg(windows)]
+mod windows {
+    use std::mem::offset_of;
+    use windows_sys::Win32::System::SystemInformation::{
+        LOGICAL_PROCESSOR_RELATIONSHIP, PROCESSOR_RELATIONSHIP, RelationProcessorCore,
+        SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
+    };
+
+    const RELATIONSHIP: usize = offset_of!(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Relationship);
+    const SIZE: usize = offset_of!(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Size);
+    const CLASS: usize = offset_of!(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Anonymous)
+        + offset_of!(PROCESSOR_RELATIONSHIP, EfficiencyClass);
+    const HEADER: usize = SIZE + size_of::<u32>();
+
+    /// The efficiency class of each core record in `bytes`.
+    pub fn classes(bytes: &[u8]) -> Vec<u32> {
+        let mut classes = Vec::new();
+        let mut offset = 0;
+        while let Some(header) = bytes.get(offset..offset + HEADER) {
+            let relationship = LOGICAL_PROCESSOR_RELATIONSHIP::from_le_bytes(
+                header[RELATIONSHIP..RELATIONSHIP + size_of::<LOGICAL_PROCESSOR_RELATIONSHIP>()]
+                    .try_into()
+                    .expect("the header holds the relationship"),
+            );
+            let size = u32::from_le_bytes(
+                header[SIZE..SIZE + size_of::<u32>()]
+                    .try_into()
+                    .expect("the header holds the size"),
+            ) as usize;
+            let Some(record) = bytes.get(offset..offset + size.max(HEADER)) else {
+                break;
+            };
+            if relationship == RelationProcessorCore {
+                if let Some(class) = record.get(CLASS) {
+                    classes.push(u32::from(*class));
+                }
+            }
+            offset += size.max(HEADER);
         }
-        if entry.Size == 0 {
-            break;
-        }
-        offset += entry.Size as usize;
+        classes
     }
-    classes
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use windows_sys::Win32::System::SystemInformation::{GROUP_AFFINITY, RelationNumaNode};
+
+        /// A record as the system writes it: the header, then the processor
+        /// relationship with its one group mask, and nothing of the union's
+        /// longer kinds.
+        fn record(relationship: LOGICAL_PROCESSOR_RELATIONSHIP, class: u8) -> Vec<u8> {
+            let size = offset_of!(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Anonymous)
+                + offset_of!(PROCESSOR_RELATIONSHIP, GroupMask)
+                + size_of::<GROUP_AFFINITY>();
+            let mut bytes = vec![0u8; size];
+            bytes[RELATIONSHIP..RELATIONSHIP + 4].copy_from_slice(&relationship.to_le_bytes());
+            bytes[SIZE..SIZE + 4].copy_from_slice(&(size as u32).to_le_bytes());
+            bytes[CLASS] = class;
+            bytes
+        }
+
+        #[test]
+        fn every_core_record_counts_including_the_last() {
+            let mut bytes = record(RelationProcessorCore, 1);
+            bytes.extend(record(RelationProcessorCore, 1));
+            bytes.extend(record(RelationProcessorCore, 0));
+            bytes.extend(record(RelationProcessorCore, 0));
+            assert_eq!(classes(&bytes), vec![1, 1, 0, 0]);
+        }
+
+        #[test]
+        fn records_of_other_kinds_are_passed_over() {
+            let mut bytes = record(RelationNumaNode, 7);
+            bytes.extend(record(RelationProcessorCore, 1));
+            assert_eq!(classes(&bytes), vec![1]);
+        }
+
+        #[test]
+        fn a_record_cut_short_ends_the_walk() {
+            let mut bytes = record(RelationProcessorCore, 1);
+            bytes.extend(&record(RelationProcessorCore, 1)[..HEADER + 1]);
+            assert_eq!(classes(&bytes), vec![1]);
+        }
+    }
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]

@@ -208,7 +208,7 @@ impl Client {
             protocol_version: PROTOCOL_VERSION,
             device,
         };
-        let receiver = self.send_request(INITIALIZE, &params)?;
+        let (_, receiver) = self.send_request(INITIALIZE, &params)?;
         let answer = tokio::time::timeout(Duration::from_secs(30), receiver)
             .await
             .map_err(|_| ClientError::TimedOut)?
@@ -216,11 +216,13 @@ impl Client {
         parse(answer)
     }
 
+    /// Send a request and hand back the id it went out under, with the
+    /// receiver of its answer.
     fn send_request<P: serde::Serialize>(
         &self,
         method: &str,
         params: &P,
-    ) -> Result<oneshot::Receiver<Answer>, ClientError> {
+    ) -> Result<(RequestId, oneshot::Receiver<Answer>), ClientError> {
         let id = RequestId::Number(self.inner.next_id.fetch_add(1, Ordering::Relaxed));
         let (sender, receiver) = oneshot::channel();
         {
@@ -242,7 +244,7 @@ impl Client {
             }
             return Err(error);
         }
-        Ok(receiver)
+        Ok((id, receiver))
     }
 
     /// Ask `method`; dropping the future tells the engine to give up.
@@ -252,8 +254,7 @@ impl Client {
         params: &P,
         timeout: Duration,
     ) -> Result<R, ClientError> {
-        let id = RequestId::Number(self.inner.next_id.load(Ordering::Relaxed));
-        let receiver = self.send_request(method, params)?;
+        let (id, receiver) = self.send_request(method, params)?;
         let guard = CancelOnDrop {
             inner: self.inner.clone(),
             id,
