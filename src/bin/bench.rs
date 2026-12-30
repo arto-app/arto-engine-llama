@@ -256,6 +256,7 @@ async fn main() {
                     "mode": "engine", "startedMs": ms(started),
                     "progressNotifications": progress.load(Ordering::Relaxed),
                     "engine": engine.info.engine, "capabilities": engine.info.capabilities,
+                    "devices": engine.info.devices,
                 })
             );
             measure(translator, &options, &texts, cold).await;
