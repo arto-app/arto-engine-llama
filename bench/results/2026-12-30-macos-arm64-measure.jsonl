@@ -1,0 +1,9 @@
+{"note":"scripts/measure.sh on the Mac (Apple M5 Max, Metal), 301 texts, after the engine took its thread count from the cores"}
+{"capabilities":{"chat":true,"concurrency":16,"modelFile":"required","progress":true,"translate":true},"devices":[{"backend":"MTL","description":"Apple M5 Max","memoryTotal":115448725504,"name":"MTL0"},{"backend":"CPU","description":"Apple M5 Max","memoryTotal":137438953472,"name":"CPU"}],"engine":{"backend":"metal","name":"arto-engine-llama","version":"0.0.0"},"mode":"engine","progressNotifications":20,"startedMs":86.49016700000001}
+{"coldMs":654.12675,"failed":0,"firstMs":55.182375,"mode":"engine","run":1,"texts":301,"totalMs":3891.3267920000003}
+{"coldMs":null,"failed":0,"firstMs":51.642583,"mode":"engine","run":2,"texts":301,"totalMs":3819.2867499999998}
+{"coldMs":null,"failed":0,"firstMs":51.826499999999996,"mode":"engine","run":3,"texts":301,"totalMs":3888.854208}
+{"mode":"engine","run":"all-in-one","texts":301,"totalMs":3863.417583}
+{"clientPeakRssBytes":9961472,"mode":"engine","peakRssBytes":812449792}
+{"afterCrash":"the engine is no longer running","answered":0,"disconnected":301,"failed":301,"mode":"crash","settledMs":6.513917,"texts":301}
+{"afterCancel":{"Ok":"answered"},"cancelled":150,"cancelledAtMs":56.181042,"keptAnswered":150,"keptAsked":150,"mode":"cancel","texts":301,"totalMs":1931.47225}

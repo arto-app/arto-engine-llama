@@ -1,0 +1,25 @@
+{"note":"Windows 11 arm64 VM, 4 cores, 8 GB, no GPU; vulkan-1.dll present but no device, then renamed away. 20 texts (bench/lighthouse.md paragraphs 1-20)."}
+{"note":"first pass: engine fixed at 6 threads, Defender real-time scanning on (2 texts)"}
+{"capabilities":{"chat":true,"concurrency":16,"modelFile":"required","progress":true,"translate":true},"devices":[{"backend":"CPU","description":"virt-11.2","memoryTotal":8581857280,"name":"CPU"}],"engine":{"backend":"cpu","name":"arto-engine-llama","version":"0.0.0"},"mode":"engine","progressNotifications":20,"startedMs":93.964791}
+{"coldMs":37282.185666,"failed":1,"firstMs":86512.09475,"mode":"engine","run":1,"texts":2,"totalMs":120029.86725}
+{"mode":"engine","run":"all-in-one","texts":2,"totalMs":120013.841625}
+{"clientPeakRssBytes":0,"mode":"engine","peakRssBytes":null}
+{"afterCrash":"the engine is no longer running","answered":0,"disconnected":20,"failed":20,"mode":"crash","settledMs":3.164625,"texts":20}
+{"afterCancel":{"Ok":"answered"},"cancelled":10,"cancelledAtMs":89459.613916,"keptAnswered":0,"keptAsked":9,"mode":"cancel","texts":20,"totalMs":120007.334708}
+{"note":"second pass: threads = cores (4), Defender exclusions for the engine, model and results; then vulkan-1.dll renamed (2 texts, then 20)"}
+{"capabilities":{"chat":true,"concurrency":16,"modelFile":"required","progress":true,"translate":true},"devices":[{"backend":"CPU","description":"virt-11.2","memoryTotal":8581857280,"name":"CPU"}],"engine":{"backend":"cpu","name":"arto-engine-llama","version":"0.0.0"},"mode":"engine","progressNotifications":20,"startedMs":2042.3154590000001}
+{"coldMs":2856.7118339999997,"failed":0,"firstMs":2487.5845,"mode":"engine","run":1,"texts":20,"totalMs":8222.460792}
+{"coldMs":null,"failed":0,"firstMs":2822.197334,"mode":"engine","run":2,"texts":20,"totalMs":8607.295084000001}
+{"mode":"engine","run":"all-in-one","texts":20,"totalMs":8724.707042}
+{"clientPeakRssBytes":0,"mode":"engine","peakRssBytes":null}
+{"capabilities":{"chat":true,"concurrency":16,"modelFile":"required","progress":true,"translate":true},"devices":[{"backend":"CPU","description":"virt-11.2","memoryTotal":8581857280,"name":"CPU"}],"engine":{"backend":"cpu","name":"arto-engine-llama","version":"0.0.0"},"mode":"engine","progressNotifications":20,"startedMs":11.674042}
+{"coldMs":1237.174,"failed":0,"firstMs":668.0827919999999,"mode":"engine","run":1,"texts":2,"totalMs":768.5818340000001}
+{"mode":"engine","run":"all-in-one","texts":2,"totalMs":831.635792}
+{"clientPeakRssBytes":0,"mode":"engine","peakRssBytes":null}
+{"capabilities":{"chat":true,"concurrency":16,"modelFile":"required","progress":true,"translate":true},"devices":[{"backend":"CPU","description":"virt-11.2","memoryTotal":8581857280,"name":"CPU"}],"engine":{"backend":"cpu","name":"arto-engine-llama","version":"0.0.0"},"mode":"engine","progressNotifications":20,"startedMs":12.666042000000001}
+{"coldMs":983.944709,"failed":0,"firstMs":2771.255875,"mode":"engine","run":1,"texts":20,"totalMs":10308.732}
+{"mode":"engine","run":"all-in-one","texts":20,"totalMs":11039.600458}
+{"clientPeakRssBytes":0,"mode":"engine","peakRssBytes":null}
+{"note":"third pass: crash and cancel again with threads = cores"}
+{"afterCrash":"the engine is no longer running","answered":0,"disconnected":20,"failed":20,"mode":"crash","settledMs":1.341583,"texts":20}
+{"afterCancel":{"Ok":"answered"},"cancelled":10,"cancelledAtMs":2374.058125,"keptAnswered":9,"keptAsked":9,"mode":"cancel","texts":20,"totalMs":3940.095875}

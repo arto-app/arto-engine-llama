@@ -1,0 +1,9 @@
+{"note":"scripts/measure.ps1 in the Windows 11 arm64 virtual machine (4 cores, no GPU, vulkan-1.dll renamed away, CPU backend), 301 texts; peak memory is not measured on Windows"}
+{"capabilities":{"chat":true,"concurrency":16,"modelFile":"required","progress":true,"translate":true},"devices":[{"backend":"CPU","description":"virt-11.2","memoryTotal":8581857280,"name":"CPU"}],"engine":{"backend":"cpu","name":"arto-engine-llama","version":"0.0.0"},"mode":"engine","progressNotifications":20,"startedMs":7.523458000000001}
+{"coldMs":1188.968666,"failed":0,"firstMs":2300.159125,"mode":"engine","run":1,"texts":301,"totalMs":149655.459208}
+{"coldMs":null,"failed":0,"firstMs":2728.854333,"mode":"engine","run":2,"texts":301,"totalMs":153317.31391599998}
+{"coldMs":null,"failed":0,"firstMs":3408.682042,"mode":"engine","run":3,"texts":301,"totalMs":157062.735958}
+{"mode":"engine","run":"all-in-one","texts":301,"totalMs":120018.903584}
+{"clientPeakRssBytes":0,"mode":"engine","peakRssBytes":null}
+{"afterCrash":"the engine is no longer running","answered":0,"disconnected":301,"failed":301,"mode":"crash","settledMs":0.6871670000000001,"texts":301}
+{"afterCancel":{"Ok":"answered"},"cancelled":150,"cancelledAtMs":3109.751,"keptAnswered":150,"keptAsked":150,"mode":"cancel","texts":301,"totalMs":100910.81945800001}

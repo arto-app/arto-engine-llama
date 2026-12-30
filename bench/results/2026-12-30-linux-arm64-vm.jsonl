@@ -1,0 +1,64 @@
+{"note":"Debian 13 arm64 VM, 4 cores, 7 GB, no GPU. 20 texts (bench/lighthouse.md paragraphs 1-20). Engine fixed at 6 threads in these rounds."}
+{"note":"round 1: CPU backend (default), then lavapipe through GGML_VK_VISIBLE_DEVICES=0; 120 s timeout per request"}
+{"capabilities":{"chat":true,"concurrency":16,"modelFile":"required","progress":true,"translate":true},"devices":[{"backend":"CPU","description":"CPU","memoryTotal":8320028672,"name":"CPU"}],"engine":{"backend":"cpu","name":"arto-engine-llama","version":"0.0.0"},"mode":"engine","progressNotifications":20,"startedMs":14.577579}
+{"coldMs":11266.008996,"failed":0,"firstMs":22589.566931,"mode":"engine","run":1,"texts":20,"totalMs":113447.881647}
+{"coldMs":null,"failed":0,"firstMs":25287.5825,"mode":"engine","run":2,"texts":20,"totalMs":95980.0203}
+{"mode":"engine","run":"all-in-one","texts":20,"totalMs":98799.821827}
+{"clientPeakRssBytes":13045760,"mode":"engine","peakRssBytes":855990272}
+{"capabilities":{"chat":true,"concurrency":16,"modelFile":"required","progress":true,"translate":true},"devices":[{"backend":"Vulkan","description":"llvmpipe (LLVM 19.1.7, 128 bits)","memoryTotal":8320028672,"name":"Vulkan0"},{"backend":"CPU","description":"CPU","memoryTotal":8320028672,"name":"CPU"}],"engine":{"backend":"vulkan","name":"arto-engine-llama","version":"0.0.0"},"mode":"engine","progressNotifications":20,"startedMs":11.911762}
+{"coldMs":19161.489296,"failed":1,"firstMs":48404.920016,"mode":"engine","run":1,"texts":20,"totalMs":133599.937905}
+{"mode":"engine","run":"all-in-one","texts":20,"totalMs":120000.926348}
+{"clientPeakRssBytes":12877824,"mode":"engine","peakRssBytes":1632075776}
+{"note":"round 2: ICDs moved away (loader present, no device), then libvulkan1 removed; crash; cancel"}
+{"capabilities":{"chat":true,"concurrency":16,"modelFile":"required","progress":true,"translate":true},"devices":[{"backend":"CPU","description":"CPU","memoryTotal":8320028672,"name":"CPU"}],"engine":{"backend":"cpu","name":"arto-engine-llama","version":"0.0.0"},"mode":"engine","progressNotifications":20,"startedMs":1.187961}
+{"coldMs":9561.423056000001,"failed":0,"firstMs":21381.263396000002,"mode":"engine","run":1,"texts":20,"totalMs":107220.33561400001}
+{"mode":"engine","run":"all-in-one","texts":20,"totalMs":101220.146385}
+{"clientPeakRssBytes":13180928,"mode":"engine","peakRssBytes":805318656}
+{"capabilities":{"chat":true,"concurrency":16,"modelFile":"required","progress":true,"translate":true},"devices":[{"backend":"CPU","description":"CPU","memoryTotal":8320028672,"name":"CPU"}],"engine":{"backend":"cpu","name":"arto-engine-llama","version":"0.0.0"},"mode":"engine","progressNotifications":20,"startedMs":1.33972}
+{"coldMs":10103.411259999999,"failed":0,"firstMs":21836.470749,"mode":"engine","run":1,"texts":20,"totalMs":106459.919962}
+{"mode":"engine","run":"all-in-one","texts":20,"totalMs":99607.674031}
+{"clientPeakRssBytes":13058048,"mode":"engine","peakRssBytes":805679104}
+{"afterCrash":"the engine is no longer running","answered":0,"disconnected":20,"failed":20,"mode":"crash","settledMs":5.658164,"texts":20}
+{"afterCancel":{"Ok":"answered"},"cancelled":10,"cancelledAtMs":21472.806823,"keptAnswered":9,"keptAsked":9,"mode":"cancel","texts":20,"totalMs":59327.973769000004}
+{"note":"round 3: engine takes its thread count from the cores it may use (4, or 1 under taskset -c 0); 1800 s timeout; wllama 4.0.0 with Arto patch in WebKitGTK 2.54.5, one thread (no SharedArrayBuffer), OPFS enabled"}
+{"mode": "wllama", "threads": 1, "texts": 20, "crossOriginIsolated": true, "multiThread": false, "fetchMs": 4118.16, "loadMs": 1173.2799999999997}
+{"mode": "wllama", "run": 1, "firstMs": 931.6000000000004, "totalMs": 23746.2}
+{"mode": "wllama", "run": 2, "firstMs": 911.4400000000023, "totalMs": 23825.200000000004}
+{"capabilities":{"chat":true,"concurrency":16,"modelFile":"required","progress":true,"translate":true},"devices":[{"backend":"CPU","description":"CPU","memoryTotal":8320028672,"name":"CPU"}],"engine":{"backend":"cpu","name":"arto-engine-llama","version":"0.0.0"},"mode":"engine","progressNotifications":20,"startedMs":19.757977}
+{"coldMs":641.910061,"failed":0,"firstMs":2216.592502,"mode":"engine","run":1,"texts":20,"totalMs":6744.646846000001}
+{"coldMs":null,"failed":0,"firstMs":2204.3089999999997,"mode":"engine","run":2,"texts":20,"totalMs":6746.075785}
+{"mode":"engine","run":"all-in-one","texts":20,"totalMs":6832.2316980000005}
+{"clientPeakRssBytes":13045760,"mode":"engine","peakRssBytes":852865024}
+{"note":"the same, pinned to one core"}
+{"capabilities":{"chat":true,"concurrency":16,"modelFile":"required","progress":true,"translate":true},"devices":[{"backend":"CPU","description":"CPU","memoryTotal":8320028672,"name":"CPU"}],"engine":{"backend":"cpu","name":"arto-engine-llama","version":"0.0.0"},"mode":"engine","progressNotifications":20,"startedMs":10.22026}
+{"coldMs":1061.300087,"failed":0,"firstMs":8092.2863609999995,"mode":"engine","run":1,"texts":20,"totalMs":24491.649982}
+{"coldMs":null,"failed":0,"firstMs":8081.276389999999,"mode":"engine","run":2,"texts":20,"totalMs":24334.498939}
+{"mode":"engine","run":"all-in-one","texts":20,"totalMs":24444.045615}
+{"clientPeakRssBytes":13324288,"mode":"engine","peakRssBytes":852865024}
+{"note":"lavapipe again, with the long timeout"}
+{"capabilities":{"chat":true,"concurrency":16,"modelFile":"required","progress":true,"translate":true},"devices":[{"backend":"Vulkan","description":"llvmpipe (LLVM 19.1.7, 128 bits)","memoryTotal":8320028672,"name":"Vulkan0"},{"backend":"CPU","description":"CPU","memoryTotal":8320028672,"name":"CPU"}],"engine":{"backend":"vulkan","name":"arto-engine-llama","version":"0.0.0"},"mode":"engine","progressNotifications":20,"startedMs":10.719426}
+{"coldMs":3459.995175,"failed":0,"firstMs":28826.40565,"mode":"engine","run":1,"texts":20,"totalMs":92279.58286400001}
+{"mode":"engine","run":"all-in-one","texts":20,"totalMs":95600.076176}
+{"clientPeakRssBytes":13062144,"mode":"engine","peakRssBytes":1260142592}
+{"note":"experiment: the CPU backend compiled for armv8.2-a+dotprod+i8mm (the sys crate pins armv8-a on Linux; its build script was patched in the cargo checkout to honour GGML_CPU_ARM_ARCH), CPU-only build, four threads then one core"}
+{"capabilities":{"chat":true,"concurrency":16,"modelFile":"required","progress":true,"translate":true},"devices":[{"backend":"CPU","description":"CPU","memoryTotal":8320028672,"name":"CPU"}],"engine":{"backend":"cpu","name":"arto-engine-llama","version":"0.0.0"},"mode":"engine","progressNotifications":21,"startedMs":1.0247959999999998}
+{"coldMs":577.562364,"failed":0,"firstMs":507.63829999999996,"mode":"engine","run":1,"texts":20,"totalMs":1744.133381}
+{"coldMs":null,"failed":0,"firstMs":512.7677349999999,"mode":"engine","run":2,"texts":20,"totalMs":1723.766379}
+{"mode":"engine","run":"all-in-one","texts":20,"totalMs":1771.028765}
+{"clientPeakRssBytes":5304320,"mode":"engine","peakRssBytes":1121644544}
+{"capabilities":{"chat":true,"concurrency":16,"modelFile":"required","progress":true,"translate":true},"devices":[{"backend":"CPU","description":"CPU","memoryTotal":8320028672,"name":"CPU"}],"engine":{"backend":"cpu","name":"arto-engine-llama","version":"0.0.0"},"mode":"engine","progressNotifications":21,"startedMs":1.024837}
+{"coldMs":701.996213,"failed":0,"firstMs":1793.076425,"mode":"engine","run":1,"texts":20,"totalMs":5935.41732}
+{"coldMs":null,"failed":0,"firstMs":1791.263566,"mode":"engine","run":2,"texts":20,"totalMs":5777.446651}
+{"mode":"engine","run":"all-in-one","texts":20,"totalMs":6037.299756}
+{"clientPeakRssBytes":5328896,"mode":"engine","peakRssBytes":1122484224}
+{"note":"the same with armv8.2-a+dotprod alone"}
+{"capabilities":{"chat":true,"concurrency":16,"modelFile":"required","progress":true,"translate":true},"devices":[{"backend":"CPU","description":"CPU","memoryTotal":8320028672,"name":"CPU"}],"engine":{"backend":"cpu","name":"arto-engine-llama","version":"0.0.0"},"mode":"engine","progressNotifications":21,"startedMs":1.0439209999999999}
+{"coldMs":607.6641619999999,"failed":0,"firstMs":494.745543,"mode":"engine","run":1,"texts":20,"totalMs":1674.3096930000002}
+{"coldMs":null,"failed":0,"firstMs":488.203936,"mode":"engine","run":2,"texts":20,"totalMs":1710.543279}
+{"mode":"engine","run":"all-in-one","texts":20,"totalMs":1761.632961}
+{"clientPeakRssBytes":5009408,"mode":"engine","peakRssBytes":1121832960}
+{"capabilities":{"chat":true,"concurrency":16,"modelFile":"required","progress":true,"translate":true},"devices":[{"backend":"CPU","description":"CPU","memoryTotal":8320028672,"name":"CPU"}],"engine":{"backend":"cpu","name":"arto-engine-llama","version":"0.0.0"},"mode":"engine","progressNotifications":21,"startedMs":1.001879}
+{"coldMs":735.937371,"failed":0,"firstMs":1705.742502,"mode":"engine","run":1,"texts":20,"totalMs":5648.983499}
+{"coldMs":null,"failed":0,"firstMs":1704.195902,"mode":"engine","run":2,"texts":20,"totalMs":5616.980052}
+{"mode":"engine","run":"all-in-one","texts":20,"totalMs":5646.150616}
+{"clientPeakRssBytes":5328896,"mode":"engine","peakRssBytes":1121996800}

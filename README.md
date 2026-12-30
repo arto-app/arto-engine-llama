@@ -69,35 +69,171 @@ but its process.
 
 ## Linux and Windows
 
-Not built here. What the sources say about a single executable that has to
-start on a machine without a Vulkan loader:
+One executable per target, with ggml's Vulkan backend for the GPU and its CPU
+backend as the fallback. Both were built and run in virtual machines (Debian
+13 arm64 and Windows 11 arm64, four cores, no GPU); x86_64 was cross-built and
+its links checked.
 
-- ggml's Vulkan backend links the loader (`Vulkan::Vulkan`, so
-  `libvulkan.so.1` or `vulkan-1.dll`) and calls `vkGetInstanceProcAddr`
-  directly to seed its dispatcher, at the revision Arto pins and at upstream
-  `master` alike. A statically linked engine therefore needs the loader at
-  process start: without it, Linux refuses to start the executable and
-  Windows shows a missing-DLL dialog before `main`.
-- Once the loader is present, a missing driver or GPU is handled:
-  `ggml_backend_vk_reg()` catches the failure of `ggml_vk_instance_init()`
-  and registers nothing, so the CPU backend is the only device and the
-  engine falls back to it by itself.
-- `dynamic-backends` (`GGML_BACKEND_DL`) builds each backend as a module
-  beside the executable and loads whichever works. It requires a shared
-  `ggml-base` as well, so it means several files beside the executable,
-  which an extension cannot have. Embedding the modules in the executable
-  and writing them to a cache directory at first start would work around
-  that, at the cost of writing files the manifest does not name.
-- The smaller change is in ggml itself: resolve `vkGetInstanceProcAddr`
-  through `vk::detail::DynamicLoader`, which `dlopen`s the loader, and link
-  against the Vulkan headers only. The dispatcher is already dynamic
-  (`VULKAN_HPP_DISPATCH_LOADER_DYNAMIC` is set in `ggml-vulkan-types.h`),
-  so the patch is the entry point and the handful of direct
-  `vkGetInstanceProcAddr` calls. Until upstream takes such a change, it is
-  a patch to carry over `llama-cpp-sys-2`'s vendored llama.cpp. On Windows
-  alone, `/DELAYLOAD:vulkan-1.dll` with a `LoadLibrary` probe before
-  `ggml_vk_instance_init()` would do the same without touching the Vulkan
-  code.
+### The Vulkan loader is found at run time
+
+ggml's Vulkan backend links the loader (`libvulkan.so.1`, `vulkan-1.dll`),
+so a plain build does not start on a machine without one: Linux refuses the
+executable, Windows shows a missing-DLL dialog before `main`. No patch to
+ggml is needed to change that. The backend resolves every Vulkan call through
+its own dispatcher (`VULKAN_HPP_DISPATCH_LOADER_DYNAMIC`) and calls the
+loader directly for four symbols only: `vkGetInstanceProcAddr`,
+`vkGetDeviceProcAddr`, `vkGetPhysicalDeviceFeatures2` and
+`vkCmdCopyBuffer`. `src/vulkan.rs` defines those four in this crate and
+forwards them to the loader opened with `dlopen` / `LoadLibrary` the first
+time one is called. The linker takes our definitions, so the import of the
+loader library disappears from the executable (`ldd` and
+`dumpbin /dependents` list no Vulkan library). Without a loader the forwarded
+`vkGetInstanceProcAddr` returns null, `ggml_vk_instance_init()` fails,
+`ggml_backend_vk_reg()` registers nothing and the CPU backend is the only
+device. With a loader and no usable device the same happens one step later.
+With a loader and a device, Vulkan is used.
+
+This is the cheapest way to carry: four `extern "system"` functions and
+`libloading`, no fork of llama.cpp, nothing to rebase when `llama-cpp-2`
+moves. The things that would break it are a new direct loader call in
+ggml-vulkan (the link then fails loudly with an undefined symbol, which is
+the right failure) or a Rust linker that stops preferring the crate's
+definition over the import library (it has not; both platforms were
+checked).
+
+ggml leaves CPU-type Vulkan devices out unless `GGML_VK_VISIBLE_DEVICES` is
+set, so lavapipe (Mesa's software Vulkan) is never picked by itself. The
+measurement below says that default is right: lavapipe is slower than the
+CPU backend and uses twice the memory.
+
+### Building
+
+Both targets build with the `vulkan` feature and the Vulkan SDK (for
+`glslc`, the headers and the loader's import library: `llama-cpp-sys-2`
+still puts `-lvulkan` / `vulkan-1.lib` on the link line, so the development
+package has to be present at build time even though the finished executable
+does not depend on the loader). What the builds needed
+beyond `cargo build --release --features vulkan`:
+
+| | Linux | Windows |
+| --- | --- | --- |
+| Compiler | gcc 14 | `clang-cl` (LLVM 23) with `CMAKE_GENERATOR=Ninja`. MSVC refuses `GGML_NATIVE=OFF` on ARM; on x86_64 it would do |
+| C runtime | glibc, dynamic; the executable needs `GLIBC_` and `GLIBCXX_` versions listed below | static (`LLAMA_STATIC_CRT=1`, which with Ninja still needs a toolchain file setting `CMAKE_MSVC_RUNTIME_LIBRARY` to `MultiThreaded`, since the `cmake` crate only adds `/MT` for the Visual Studio generator) |
+| Paths | | cargo's git checkout of llama.cpp exceeds 260 characters: `LongPathsEnabled`, `git config core.longpaths true`, and short `CARGO_HOME` / `CARGO_TARGET_DIR` |
+| Cross to x86_64 | `crossbuild-essential-amd64` and a CMake toolchain file; `CMAKE_CROSSCOMPILING` turns every x86 SIMD option off, so the floor is set with `GGML_SSE42/AVX/AVX2/BMI2/FMA/F16C=ON` | `vcvarsarm64_amd64` and `clang-cl --target=x86_64-pc-windows-msvc` through a toolchain file that leaves `CMAKE_CROSSCOMPILING` FALSE: ggml then builds its shader generator with the same compiler, as an x64 program Windows on ARM runs under emulation. With it TRUE, ggml picks a host compiler itself, took the x64-targeting `cl.exe` first on PATH, and its nested configure failed. The same `GGML_*` floor, which clang-cl turns into `/arch:AVX2` |
+
+### CPU floor
+
+The CPU backend is compiled for one instruction set; there is no run-time
+dispatch in a single executable (`GGML_CPU_ALL_VARIANTS` needs
+`GGML_BACKEND_DL`, which means shared libraries beside the executable).
+`llama-cpp-sys-2` sets `GGML_NATIVE=OFF` unless the Rust target is
+`target-cpu=native`, so the builds never depend on the build machine. The
+floor chosen:
+
+- x86_64: x86-64-v3 (SSE4.2, AVX, AVX2, BMI2, FMA, F16C), the same set ggml
+  picks for a non-native host build. Every x86 CPU since 2013 (Haswell,
+  Excavator) has it; a machine without AVX2 gets an illegal-instruction
+  crash, so a release should say so and a CI step should check the flags
+  (`flags.make` / `build.ninja`) rather than trust defaults.
+- arm64: what was built here is armv8-a with NEON, which the sys crate pins
+  for Linux (`GGML_CPU_ARM_ARCH=armv8-a`, not overridable there) and clang-cl
+  defaults to on Windows. That floor leaves out the dot-product instructions
+  the Q4 kernels use, and it costs four times the speed: the experiment in
+  the table below, with the sys crate's one line patched, ran the same 20
+  texts in 1.7 s instead of 6.7 s on four cores and in 5.6 s instead of 24.4 s
+  on one, with identical translations. `+i8mm` adds nothing for Q4_0. The
+  floor to ship is therefore `armv8.2-a+dotprod`, which every Arm core since
+  Cortex-A75 (2017), every Apple core and every Snapdragon has; it needs the
+  sys crate to honour `GGML_CPU_ARM_ARCH` from the environment on Linux as its
+  Android branch does (a one-line change, worth proposing upstream, or a
+  patched dependency until then), and the Windows build to pass the same
+  `-march`. The price is memory: the dot-product kernels repack the weights,
+  and the peak went from 853 MB to 1.12 GB.
+
+The engine runs as many threads as the cores it may use
+(`available_parallelism`). Arto's in-process code fixed six, tuned for one
+Mac; on the four-core machines here that oversubscription made ggml's
+spinning workers stall each other and cost 14 times the speed (96 s against
+6.7 s for the same 20 texts on Linux, 86 s for a single text on Windows).
+
+### What was measured in the virtual machines
+
+On 2026-12-30, in two vitro virtual machines on the same Apple M5 Max host:
+Debian 13 arm64 (4 cores, 7 GB) and Windows 11 arm64 (4 cores, 8 GB), no
+GPU in either. PLaMo 3 translate 0.8B Q4_0, the first 20 paragraphs of
+`bench/lighthouse.md`, greedy sampling, sixteen requests in flight. The Mac
+numbers quoted for comparison are the same 20 texts on Metal. Raw lines are
+in `bench/results/2026-12-30-linux-arm64-vm.jsonl` and
+`bench/results/2026-12-30-windows-arm64-vm.jsonl`; the one-command scripts'
+own runs over the whole page are in the `*-measure.jsonl` files beside them
+(the Mac's with Metal as well).
+
+| Measure | Linux arm64 | Windows arm64 |
+| --- | --- | --- |
+| Executable, raw | 39,008,696 B (37.2 MiB); gzip 12.67 MB, zstd 6.70 MB, xz 5.46 MB | 48,106,496 B (45.9 MiB); gzip 15.53 MB |
+| Dynamic dependencies | libstdc++, libgcc_s, libm, libc; needs `GLIBC_2.38` and `GLIBCXX_3.4.30` | kernel32, api-ms-win-core-synch-l1-2-0, ntdll, bcryptprimitives, advapi32; no vcruntime |
+| Vulkan library among them | none | none |
+| Start without a loader | `libvulkan1` removed: starts, `initialize` says `cpu`, 20 texts translated | `vulkan-1.dll` renamed away: starts, `cpu`, 20 texts in 10.3 s |
+| Start with a loader and no device | ICD files moved away: `cpu` | the loader in System32 with no GPU: `cpu` |
+| lavapipe (`GGML_VK_VISIBLE_DEVICES=0`) | `Vulkan0` = llvmpipe; 20 texts 92.3 s against 6.7 s on the CPU; peak 1.26 GB against 853 MB; translations 15 of 20 identical to the CPU's, 16 of 20 to Metal's, the rest word choice | not tried |
+| 20 texts on the CPU, one thread a core (4), two runs | 6.74 s, 6.75 s; all in one request 6.83 s; first translation 2.2 s; cold start 0.64 s; peak 853 MB + client 13 MB | 8.22 s, 8.61 s; all in one 8.72 s; first 2.5 s; cold 2.9 s (Defender told to leave the engine alone) |
+| The same pinned to one core | 24.5 s, 24.3 s; first 8.1 s | not measured |
+| The same with the thread count fixed at six, as Arto's in-process code had it | 113 s, 96 s | 86 s for the first text alone; the second timed out at 120 s (Defender scanning as well) |
+| wllama 4.0.0 with Arto's patch in WebKitGTK 2.54.5, one thread (no `SharedArrayBuffer` in that WebKit), two runs | 23.7 s, 23.8 s; first translation 0.93 s; model fetch 4.1 s + load 1.2 s | not run |
+| Engine against wllama | 3.5 times faster on four threads; equal on one (24.4 s against 23.8 s) | |
+| The CPU backend compiled for `armv8.2-a+dotprod` (experiment, CPU-only build) | 1.67 s, 1.71 s on four threads; 5.65 s, 5.62 s on one core; peak 1.12 GB; translations identical to the armv8-a build's. `+i8mm` on top changes nothing (1.72 s, 1.74 s; 5.9 s, 5.8 s) | not built |
+| Translations against Metal, all in one request | 19 of 20 identical, one differs in word choice | 18 of 20; 19 of 20 against Linux |
+| The whole page (301 texts) through `scripts/measure.sh` / `measure.ps1`, three runs | 106.0 s, 109.2 s, 113.1 s; all in one request 114.9 s; first translation 2.1–2.4 s; cold start 0.74 s; peak 860 MB; crash settled in 6.8 ms with 301 `Disconnected`; 150 cancelled, the kept 150 answered | 149.7 s, 153.3 s, 157.1 s; all in one 120.0 s; first 2.3–3.4 s; cold 1.19 s; peak not measured (bench reads it through `getrusage`, which Windows lacks); crash 0.7 ms, 301 `Disconnected`; 150 cancelled, 150 answered. Both machines drift about 3 % slower run after run |
+| Crash mid-page | settled in 5.7 ms, 20 requests `Disconnected` | 3.2 ms, 20 `Disconnected` |
+| Cancelling half a page | 10 cancelled, the kept 9 answered, a request after it answered | 10 cancelled, the kept 9 answered, a request after it answered (with the six-thread engine the kept ones had still been waiting at the 120 s timeout) |
+| Client gone | the engine exits within 3 s of its stdin closing | |
+| `engine/chat`, Qwen2.5-0.5B-Instruct Q4_K_M | the English question answered in 1.6 s; the Japanese one looped (「照明の改善、照明の改善、…」) until the token budget, error `-32022`. On Metal both answered in 1.3 s | not run |
+| x86_64 cross-build | 40,242,024 B, ELF x86-64; needs libstdc++, libgcc_s, libm, libc (`GLIBC_2.38`), no Vulkan library; ggml-cpu compiled with `-march=x86-64 -msse4 -mavx -mavx2 -mbmi2 -mfma -mf16c`; `--version` and `initialize` (218 ms, backend `cpu`) answer under qemu-user | 49,788,416 B, machine x64, the same dependencies, ggml-cpu compiled with `/arch:AVX2`; `--version` answers under x64 emulation |
+
+### What only a real machine can tell
+
+- Vulkan on a GPU: speed against the CPU and against wllama's WebGPU path,
+  correctness of the translations (the shaders ran only on lavapipe here),
+  memory, and whether the installed driver's loader is found at
+  `libvulkan.so.1` / `vulkan-1.dll`. `scripts/measure.sh` and
+  `scripts/measure.ps1` run the whole set in one command and write a
+  results directory to send back; both ran to the end here (the shell one
+  on the Mac with Metal and in the Linux machine, the PowerShell one in the
+  Windows machine, both without a GPU), so a run on a real GPU needs
+  nothing but the two executables and the model.
+- Thread count on hybrid CPUs (performance and efficiency cores, SMT):
+  `available_parallelism` counts logical cores; llama.cpp's own tools use
+  physical ones.
+- Whether x86_64 builds start and translate at all: they were cross-built
+  and link-checked only.
+
+The chat failure on Linux is not a Linux bug but a property of greedy
+decoding that the numeric difference between backends exposed: the same
+model answered the same Japanese question on Metal and looped on the CPU.
+The engine keeps Arto's in-process sampling (greedy, no repetition penalty)
+so that the translations stay comparable, and it answers a request as a
+whole, so one looping text fails the whole `engine/chat` request with
+`-32022` while the other texts' answers are thrown away. Two things to
+decide before chat is relied on: whether chat gets a repetition penalty (or
+a sampler of its own) while translation stays greedy, and whether an error
+should be reported for each text instead of for the request.
+
+### For CI
+
+- Build matrix: Linux x86_64 and arm64, Windows x86_64 and arm64, macOS
+  arm64; the Vulkan SDK (glslc, headers) on the Linux and Windows runners.
+- Check after each build: no Vulkan library among the dynamic dependencies;
+  Windows without `vcruntime`/`msvcp`; the ggml-cpu flags equal the floor;
+  size under 64 MiB; `--version` answers.
+- Start test on a runner without a loader (Linux without `libvulkan1`,
+  Windows with `vulkan-1.dll` absent) and `initialize` answers `cpu`.
+- glibc floor: the Linux executable needs the versions in the table above;
+  building on the oldest supported distribution, or linking `libstdc++`
+  statically (`-static-libstdc++ -static-libgcc`), keeps that from moving.
+- Peak memory on Windows: bench reads it through `getrusage` and reports
+  none there; a `GetProcessMemoryInfo` path is needed before a Windows GPU
+  run can say what the Vulkan backend costs.
 
 ## Measuring
 
@@ -129,6 +265,18 @@ Written before the first measurement.
 | Executable size, raw | fixed | Over 128 MiB cannot be an extension at all; over 64 MiB is worth trimming before release |
 | A crash of the engine mid-page | | Any request still waiting after 10 s, or a client that never returns, is a design fault |
 | Cancelling half a page | | The kept half must still be answered and a request after it answered |
+
+Written before the Linux and Windows measurements, which run in virtual
+machines (4 cores, no GPU, software Vulkan through lavapipe on Linux):
+
+| Measure | Expected spread | What changes the decision |
+| --- | --- | --- |
+| Start without a Vulkan loader, with a loader and no device, and with lavapipe | | The process must start and `initialize` must answer in every case; a crash or a missing-library error before `main` means the loader shim does not work |
+| Translations on lavapipe against the CPU and against Metal, the same 20 texts in one request | a few texts may differ by a token, since every backend sums floats in its own order | An empty, truncated or garbled answer, or more than a quarter of the texts differing, is a bug in the Vulkan path, not noise |
+| lavapipe against the CPU, 20 texts | about 10 % | Faster than the CPU would be a surprise; ggml leaves CPU-type Vulkan devices out by default, and the measurement says whether that default is right |
+| Engine on the CPU against wllama in WebKitGTK, the same texts, settings and thread count | about 10 % run to run in a virtual machine | The engine less than 1.5 times faster than wllama at the same thread count means the extension brings nothing to a machine without a usable GPU, and the CPU build is not worth shipping |
+| Executable size on Linux and Windows, raw | fixed | As above: over 128 MiB cannot be an extension, over 64 MiB is worth trimming |
+| A crash and a cancellation on Linux and Windows | | As above |
 
 ### What was measured
 

@@ -1,0 +1,9 @@
+{"note":"scripts/measure.sh in the Debian 13 arm64 virtual machine (4 cores, no GPU, CPU backend, armv8-a build), 301 texts"}
+{"capabilities":{"chat":true,"concurrency":16,"modelFile":"required","progress":true,"translate":true},"devices":[{"backend":"CPU","description":"CPU","memoryTotal":8320028672,"name":"CPU"}],"engine":{"backend":"cpu","name":"arto-engine-llama","version":"0.0.0"},"mode":"engine","progressNotifications":20,"startedMs":10.942736}
+{"coldMs":737.239198,"failed":0,"firstMs":2112.7501789999997,"mode":"engine","run":1,"texts":301,"totalMs":105978.245673}
+{"coldMs":null,"failed":0,"firstMs":2406.656856,"mode":"engine","run":2,"texts":301,"totalMs":109247.820369}
+{"coldMs":null,"failed":0,"firstMs":2417.263544,"mode":"engine","run":3,"texts":301,"totalMs":113124.714901}
+{"mode":"engine","run":"all-in-one","texts":301,"totalMs":114875.074157}
+{"clientPeakRssBytes":12926976,"mode":"engine","peakRssBytes":859557888}
+{"afterCrash":"the engine is no longer running","answered":0,"disconnected":301,"failed":301,"mode":"crash","settledMs":6.759518,"texts":301}
+{"afterCancel":{"Ok":"answered"},"cancelled":150,"cancelledAtMs":2405.096609,"keptAnswered":150,"keptAsked":150,"mode":"cancel","texts":301,"totalMs":56629.586133}
