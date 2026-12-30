@@ -114,7 +114,10 @@ Both targets build with the `vulkan` feature and the Vulkan SDK (for
 still puts `-lvulkan` / `vulkan-1.lib` on the link line, so the development
 package has to be present at build time even though the finished executable
 does not depend on the loader). What the builds needed
-beyond `cargo build --release --features vulkan`:
+beyond `cargo build --release --features vulkan`, all of which `scripts/build.sh`
+(Linux, macOS; `--target x86_64-unknown-linux-gnu` cross-builds from arm64
+Linux) and `scripts\build.cmd` (Windows on ARM; `x64` cross-builds) set up,
+ending with the floor check described below:
 
 | | Linux | Windows |
 | --- | --- | --- |
@@ -135,20 +138,36 @@ floor chosen:
 - x86_64: x86-64-v3 (SSE4.2, AVX, AVX2, BMI2, FMA, F16C), the same set ggml
   picks for a non-native host build. Every x86 CPU since 2013 (Haswell,
   Excavator) has it; a machine without AVX2 is refused by `initialize`
-  (below) instead of crashing, and a CI step should check the flags
-  (`flags.make` / `build.ninja`) rather than trust defaults.
-- arm64: what was built here is armv8-a with NEON, which the sys crate pins
-  for Linux (`GGML_CPU_ARM_ARCH=armv8-a`, not overridable there) and clang-cl
-  defaults to on Windows. That floor leaves out the dot-product instructions
-  the Q4 kernels use, and it costs four times the speed: the experiment in
-  the table below, with the sys crate's one line patched, ran the same 20
-  texts in 1.7 s instead of 6.7 s on four cores and in 5.6 s instead of 24.4 s
-  on one, with identical translations. `+i8mm` adds nothing for Q4_0. The
-  floor to ship is therefore `armv8.2-a+dotprod`, which every Arm core since
-  Cortex-A75 (2017), every Apple core and every Snapdragon has; what lacks it
-  is the Cortex-A53/A55/A72 generation, up to the Raspberry Pi 4. The price
-  is memory: the dot-product kernels repack the weights, and the peak went
-  from 853 MB to 1.12 GB.
+  (below) instead of crashing, and the build scripts end by checking the
+  compiler's actual flags against it rather than trusting defaults.
+- arm64: `armv8.2-a+dotprod`. ggml's default, armv8-a with NEON, leaves out
+  the dot-product instructions the Q4 kernels use, and it costs four times
+  the speed: the experiment in the table below ran the same 20 texts in
+  1.7 s instead of 6.7 s on four cores and in 5.6 s instead of 24.4 s on one,
+  with identical translations. `+i8mm` adds nothing for Q4_0. Every Arm core
+  since Cortex-A75 (2017), every Apple core and every Snapdragon has dotprod;
+  what lacks it is the Cortex-A53/A55/A72 generation, up to the Raspberry
+  Pi 4. The price is memory: the dot-product kernels repack the weights, and
+  the peak went from 853 MB to 1.12 GB.
+
+How the arm64 floor reaches the compiler: `GGML_CPU_ARM_ARCH`, which
+clang-cl on Windows and the macOS build honour, and which `llama-cpp-sys-2`
+on Linux pins to `armv8-a` after forwarding it (`build.rs`, the
+`GGML_NATIVE` block). On Linux `scripts/build.sh` therefore also passes
+`cmake/linux-arm64-floor.cmake` as `CMAKE_TOOLCHAIN_FILE`, which puts
+`-march=armv8.2-a+dotprod` after `<FLAGS>` in `CMAKE_C_COMPILE_OBJECT` and
+`CMAKE_CXX_COMPILE_OBJECT`; the last `-march` on a command line wins. That
+is kept in this repository rather than in a fork of the sys crate, so that
+there is nothing to rebase and the dependency stays the upstream one; the
+toolchain file goes once upstream honours the variable on Linux (the change
+is drafted, not filed). Because the flag then arrives from two places, each
+build ends with `scripts/check-floor.sh` (`check-floor.ps1` on Windows),
+which reads the command that compiled `ggml-cpu.c` from
+`compile_commands.json` and compares its last `-march` (or its `-m…` /
+`/arch:` set on x86_64) with the floor `--version` reports: a floor the
+executable reports but the compiler never saw would refuse processors for
+nothing, and one the compiler saw but the executable does not know would
+crash them.
 
 Ways to ship that floor, compared; none waits for upstream, and the last
 row is what makes any of them safe:
@@ -157,9 +176,9 @@ row is what makes any of them safe:
 | --- | --- | --- |
 | Run-time dispatch inside ggml (`GGML_CPU_ALL_VARIANTS`) | shared libraries beside the executable (`GGML_BACKEND_DL`); in a static build ggml's detection is compile-time (`ggml_cpu_has_dotprod` returns a constant, and the kernels are chosen by `#if`) | not for a single executable |
 | Two engines in one file, the right one extracted and started | about twice the size, and a file written at run time | no |
-| `GGML_CPU_ARM_ARCH` through the sys crate | the crate forwards every `GGML_*` variable to CMake, then on Linux arm64 pins `armv8-a` over it (`llama-cpp-sys-2/build.rs`, the `GGML_NATIVE` block); its Android branch already reads the variable, so the fix is those three lines, carried as a `[patch]` on a fork until upstream takes them. Windows (clang-cl) and macOS honour the variable today | recommended: the floor is in `Cargo.toml` and the build command, where a reader looks |
-| A `-march` appended after ggml's | a compiler wrapper in `CC`/`CXX` that adds `-march=armv8.2-a+dotprod` after every argument (the last `-march` wins), or `CMAKE_C_COMPILE_OBJECT` in a toolchain file | works without touching the dependency, but the floor then lives only in CI configuration |
-| Refuse a processor below the floor | `build.rs` reads the same `GGML_*` variables (`src/floor.rs`) and bakes the floor in; `initialize` answers `-32024` naming the missing features before any backend code runs (`src/cpu.rs`); `--version` prints the floor | done; Arto can tell the user and keep its built-in engine |
+| `GGML_CPU_ARM_ARCH` through the sys crate | the crate forwards every `GGML_*` variable to CMake, then on Linux arm64 pins `armv8-a` over it (`llama-cpp-sys-2/build.rs`, the `GGML_NATIVE` block); its Android branch already reads the variable, so the fix is those three lines, carried as a `[patch]` on a fork until upstream takes them. Windows (clang-cl) and macOS honour the variable today | not taken: a fork to keep rebased for three lines. The upstream change is drafted and waits for a decision to file it |
+| A `-march` appended after ggml's | `CMAKE_C_COMPILE_OBJECT` / `CMAKE_CXX_COMPILE_OBJECT` in a toolchain file (`cmake/linux-arm64-floor.cmake`), or a compiler wrapper in `CC`/`CXX`; the last `-march` wins | taken, for Linux only, with the floor also in `GGML_CPU_ARM_ARCH` so that `--version` and the check below know it; `scripts/build.sh` holds both |
+| Refuse a processor below the floor | `build.rs` reads the same `GGML_*` variables (`src/floor.rs`) and bakes the floor in; `initialize` answers `-32024` naming the missing features before any backend code runs (`src/cpu.rs`); `--version` prints the floor, and `scripts/check-floor.sh` compares it with the compiler's flags after each build | done; Arto shows the user the reason. There is no engine to fall back to: the WebAssembly one leaves Arto |
 
 The refusal is checked on the Mac with a floor it lacks (`armv8.2-a+sve`):
 `initialize` answered `-32024` in 6.5 ms, and the default build answers as
@@ -249,10 +268,11 @@ it is not a translation.
   size under 64 MiB; `--version` answers.
 - Start test on a runner without a loader (Linux without `libvulkan1`,
   Windows with `vulkan-1.dll` absent) and `initialize` answers `cpu`.
-- Floor: `--version` prints the floor the build baked in, to compare with
-  the ggml flags; and a dotprod build under `qemu-aarch64 -cpu cortex-a53`
-  must answer `initialize` with `-32024`, not die with an illegal
-  instruction.
+- Floor: `scripts/check-floor.sh` / `check-floor.ps1` after each build
+  (the build scripts run it), so that the floor `--version` prints and the
+  flags ggml-cpu was compiled with agree; and a dotprod build under
+  `qemu-aarch64 -cpu cortex-a53` must answer `initialize` with `-32024`, not
+  die with an illegal instruction.
 - glibc floor: the Linux executable needs the versions in the table above;
   building on the oldest supported distribution, or linking `libstdc++`
   statically (`-static-libstdc++ -static-libgcc`), keeps that from moving.
