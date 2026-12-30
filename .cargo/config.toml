@@ -6,3 +6,9 @@ rustflags = ["-C", "target-feature=+crt-static"]
 
 [target.aarch64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# llama.cpp has to be compiled against the same runtime, or the link fails on
+# every C library function it calls. The build scripts set this too; here it
+# covers a plain `cargo test` on Windows. Only MSVC builds read it.
+[env]
+LLAMA_STATIC_CRT = "1"
