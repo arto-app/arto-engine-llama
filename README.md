@@ -26,15 +26,27 @@ order they finish.
 
 | Message | From | What it carries |
 | --- | --- | --- |
-| `initialize` (request) | Arto | `{"protocolVersion": 1}`. Answered with the engine's `name`, `version` and `backend` (`metal`, `vulkan`, `cpu`), its `capabilities`: `translate`, `chat`, `concurrency` (how many texts it works on at once, so Arto keeps no more than that in flight) and `progress`; and the `devices` it found |
-| `engine/translate` (request) | Arto | `model`: the absolute path of a GGUF file Arto has downloaded and checked; `direction`: `"ja-en"` or `{"from": "auto" \| "en" \| "ja", "to": "en" \| "ja"}`, as `translation.direction` in `config.json`; `texts`. Answered with `texts`, one answer for each in the same order |
-| `engine/chat` (request) | Arto | `model`; `system` and `contextLength`, optional; `texts`. Answered the same way, through the model's own chat template |
-| `engine/progress` (notification) | engine | `model` and `loaded`, 0 to 1, while a model loads |
+| `initialize` (request) | Arto | `{"protocolVersion": 1}`. Answered with the engine's `name`, `version` and `backend` (`metal`, `vulkan`, `cpu`), its `capabilities` (below) and the `devices` it found, each with ggml's own backend name (`MTL`, `Vulkan`, `CPU`), description and memory |
+| `engine/translate` (request) | Arto | `model`: the absolute path of a GGUF file Arto has downloaded and checked, left out when the engine needs none; `direction`: `"ja-en"` or `{"from": "auto" \| "en" \| "ja", "to": "en" \| "ja"}`, as `translation.direction` in `config.json`; `texts`. Answered with `texts`, one answer for each in the same order |
+| `engine/chat` (request) | Arto | `model`, as above; `system` and `contextLength`, optional; `texts`. Answered the same way, through the model's own chat template |
+| `engine/progress` (notification) | engine | `model` and `loaded`, 0 to 1, while a model loads: at the start, every two percent, and at the end |
 | `$/cancelRequest` (notification) | Arto | `{"id": …}`: give up on a request. LSP's own. The request is answered with error `-32800` |
 | `exit` (notification) | Arto | The session is over; the engine exits. Closing its input means the same |
 
 The engine reaches the network for nothing: a model is a path it is given.
 It never writes a file.
+
+#### Capabilities
+
+| Field | What it says |
+| --- | --- |
+| `translate`, `chat` | Which requests the engine answers. Arto asks only for what is offered |
+| `concurrency` | How many texts the engine works on at once. Arto gains nothing by keeping more than this in flight, and the text the reader is looking at would wait behind them. This engine says 16 |
+| `progress` | Whether `engine/progress` is sent while a model loads |
+| `modelFile` | `required`: every request names a model file, and one without is refused as invalid params. `optional`: a request may name one, and the engine has a model of its own otherwise. `unused`: the engine answers with a model of its own and ignores the field. This engine says `required` |
+
+Arto calls `initialize` once right after installing an extension, to learn
+what it offers, and again at the start of every session.
 
 ### Errors
 

@@ -77,6 +77,8 @@ pub struct Capabilities {
     pub concurrency: u32,
     /// Whether [`PROGRESS`] is sent while a model loads.
     pub progress: bool,
+    /// What the engine does with the `model` of a request.
+    pub model_file: ModelFile,
 }
 
 impl Default for Capabilities {
@@ -86,8 +88,21 @@ impl Default for Capabilities {
             chat: false,
             concurrency: 1,
             progress: false,
+            model_file: ModelFile::Unused,
         }
     }
+}
+
+/// Whether a request names a model file, and what happens when it does not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ModelFile {
+    /// Every request names one; one without is refused as invalid params.
+    Required,
+    /// A request may name one; without, the engine uses a model of its own.
+    Optional,
+    /// The engine answers with a model of its own and ignores the field.
+    Unused,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -139,8 +154,10 @@ pub enum Switch {
 #[serde(rename_all = "camelCase")]
 pub struct TranslateParams {
     /// The absolute path of the model. Arto downloaded and checked it; the
-    /// engine never reaches the network for one.
-    pub model: String,
+    /// engine never reaches the network for one. Left out when the engine's
+    /// [`Capabilities::model_file`] says a request needs none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     pub direction: Direction,
     pub texts: Vec<String>,
 }
@@ -148,7 +165,8 @@ pub struct TranslateParams {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatParams {
-    pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system: Option<String>,
     /// The context the model is loaded with, in tokens.
@@ -193,5 +211,30 @@ mod tests {
             }
         );
         assert_eq!(serde_json::to_string(&switch).unwrap(), "\"ja-en\"");
+    }
+
+    #[test]
+    fn a_request_may_leave_the_model_out() {
+        let params: TranslateParams =
+            serde_json::from_str(r#"{"direction":"ja-en","texts":["a"]}"#).unwrap();
+        assert_eq!(params.model, None);
+        let params: ChatParams = serde_json::from_str(r#"{"texts":["a"]}"#).unwrap();
+        assert_eq!(params.model, None);
+        assert_eq!(
+            serde_json::to_string(&params).unwrap(),
+            r#"{"texts":["a"]}"#
+        );
+    }
+
+    #[test]
+    fn capabilities_say_what_the_engine_does_with_a_model_file() {
+        let capabilities = Capabilities {
+            model_file: ModelFile::Required,
+            ..Capabilities::default()
+        };
+        let json = serde_json::to_value(&capabilities).unwrap();
+        assert_eq!(json["modelFile"], "required");
+        let read: Capabilities = serde_json::from_str("{}").unwrap();
+        assert_eq!(read.model_file, ModelFile::Unused);
     }
 }

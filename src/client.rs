@@ -272,7 +272,7 @@ impl Client {
         timeout: Duration,
     ) -> Result<Vec<String>, ClientError> {
         let params = TranslateParams {
-            model: model.to_string(),
+            model: Some(model.to_string()),
             direction,
             texts,
         };
@@ -289,7 +289,7 @@ impl Client {
         timeout: Duration,
     ) -> Result<Vec<String>, ClientError> {
         let params = ChatParams {
-            model: model.to_string(),
+            model: Some(model.to_string()),
             system,
             context_length,
             texts,

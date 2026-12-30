@@ -59,7 +59,7 @@ pub fn describe() -> InitializeResult {
         })
         .collect();
     let backend = inference::device()
-        .map(|device| device.backend.to_lowercase())
+        .map(|device| backend_name(&device.backend))
         .unwrap_or_else(|| "none".to_string());
     InitializeResult {
         engine: EngineInfo {
@@ -72,8 +72,48 @@ pub fn describe() -> InitializeResult {
             chat: true,
             concurrency: inference::TRANSLATIONS_IN_FLIGHT as u32,
             progress: true,
+            model_file: ModelFile::Required,
         },
         devices,
+    }
+}
+
+/// ggml's name for a backend, as the protocol spells it: `metal`, `vulkan`,
+/// `cpu`. ggml calls Metal `MTL`.
+fn backend_name(ggml: &str) -> String {
+    match ggml {
+        "MTL" => "metal".to_string(),
+        other => other.to_lowercase(),
+    }
+}
+
+/// A load reports every tensor; Arto hears the start, every step this wide,
+/// and the end.
+pub const PROGRESS_STEP: f32 = 0.02;
+
+/// What each loading model last reported, to hold back the rest.
+#[derive(Default)]
+struct ProgressGate(Mutex<HashMap<PathBuf, f32>>);
+
+impl ProgressGate {
+    fn passes(&self, model: &Path, loaded: f32) -> bool {
+        let Ok(mut last) = self.0.lock() else {
+            return false;
+        };
+        let due = match last.get(model) {
+            None => true,
+            Some(&reported) => {
+                (loaded >= 1.0 && reported < 1.0) || loaded >= reported + PROGRESS_STEP
+            }
+        };
+        if due {
+            if loaded >= 1.0 {
+                last.remove(model);
+            } else {
+                last.insert(model.to_path_buf(), loaded);
+            }
+        }
+        due
     }
 }
 
@@ -87,7 +127,11 @@ pub fn serve(mut reader: impl BufRead, writer: impl Write + Send + 'static) -> s
     let writer: SharedWriter = Arc::new(Mutex::new(Box::new(writer)));
     {
         let writer = writer.clone();
+        let gate = ProgressGate::default();
         inference::set_progress_sink(Box::new(move |model: &Path, loaded: f32| {
+            if !gate.passes(model, loaded) {
+                return;
+            }
             let params = ProgressParams {
                 model: model.display().to_string(),
                 loaded,
@@ -207,7 +251,7 @@ fn job(request: &Request) -> Result<(PathBuf, Task, Vec<String>), ResponseError>
         TRANSLATE => {
             let params: TranslateParams = params(request.params.clone())?;
             Ok((
-                PathBuf::from(params.model),
+                model_file(params.model)?,
                 Task::Translate(params.direction),
                 params.texts,
             ))
@@ -215,7 +259,7 @@ fn job(request: &Request) -> Result<(PathBuf, Task, Vec<String>), ResponseError>
         CHAT => {
             let params: ChatParams = params(request.params.clone())?;
             Ok((
-                PathBuf::from(params.model),
+                model_file(params.model)?,
                 Task::Chat {
                     system: params.system,
                     context: params.context_length,
@@ -227,5 +271,68 @@ fn job(request: &Request) -> Result<(PathBuf, Task, Vec<String>), ResponseError>
             ErrorCode::MethodNotFound,
             format!("no method {method}"),
         )),
+    }
+}
+
+/// This engine ships no model, so every request names one.
+fn model_file(model: Option<String>) -> Result<PathBuf, ResponseError> {
+    model.map(PathBuf::from).ok_or_else(|| {
+        ResponseError::new(
+            ErrorCode::InvalidParams,
+            "this engine needs a model file: its modelFile capability is \"required\"",
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_passes_at_the_start_every_step_and_the_end() {
+        let gate = ProgressGate::default();
+        let model = Path::new("/a.gguf");
+        let seen: Vec<bool> = [0.0, 0.01, 0.019, 0.02, 0.03, 0.041, 0.99, 1.0]
+            .into_iter()
+            .map(|loaded| gate.passes(model, loaded))
+            .collect();
+        assert_eq!(seen, [true, false, false, true, false, true, true, true]);
+        assert!(gate.passes(model, 0.0), "a later load starts over");
+    }
+
+    #[test]
+    fn backends_are_named_as_the_protocol_spells_them() {
+        assert_eq!(backend_name("MTL"), "metal");
+        assert_eq!(backend_name("Vulkan"), "vulkan");
+        assert_eq!(backend_name("CPU"), "cpu");
+    }
+
+    #[test]
+    fn each_model_is_gated_on_its_own() {
+        let gate = ProgressGate::default();
+        assert!(gate.passes(Path::new("/a.gguf"), 0.5));
+        assert!(gate.passes(Path::new("/b.gguf"), 0.5));
+        assert!(!gate.passes(Path::new("/a.gguf"), 0.51));
+    }
+
+    #[test]
+    fn a_request_without_a_model_is_invalid_params() {
+        let request = Request::new(
+            RequestId::from(1),
+            TRANSLATE,
+            Some(serde_json::json!({"direction": "ja-en", "texts": ["a"]})),
+        );
+        let error = job(&request).unwrap_err();
+        assert_eq!(
+            error.code,
+            ResponseError::new(ErrorCode::InvalidParams, "").code
+        );
+        let request = Request::new(
+            RequestId::from(2),
+            CHAT,
+            Some(serde_json::json!({"model": "/m.gguf", "texts": ["a"]})),
+        );
+        let (model, _, _) = job(&request).unwrap();
+        assert_eq!(model, PathBuf::from("/m.gguf"));
     }
 }
