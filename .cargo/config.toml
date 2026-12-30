@@ -9,6 +9,10 @@ rustflags = ["-C", "target-feature=+crt-static"]
 
 # llama.cpp has to be compiled against the same runtime, or the link fails on
 # every C library function it calls. The build scripts set this too; here it
-# covers a plain `cargo test` on Windows. Only MSVC builds read it.
+# covers a plain `cargo test` on Windows. LLAMA_STATIC_CRT alone puts /MT in
+# the C flags the cmake crate passes, which not every CMake generator reads;
+# the runtime named to CMake itself reaches them all, through
+# llama-cpp-sys-2's passing of CMAKE_ variables. Only MSVC builds read either.
 [env]
 LLAMA_STATIC_CRT = "1"
+CMAKE_MSVC_RUNTIME_LIBRARY = "MultiThreaded$<$<CONFIG:Debug>:Debug>"
