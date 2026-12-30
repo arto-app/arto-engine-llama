@@ -1,0 +1,31 @@
+# Nix flake inputs are not covered by Dependabot.
+version: 2
+updates:
+  # Not grouped: a group fails with "No Cargo.toml!" where the workspace root is
+  # a package too (dependabot/dependabot-core#17352).
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    # A compromised or yanked release is usually caught within a week.
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: deps
+    ignore:
+      # Pinned by hand: the tag and the revision must match what Arto pins (see
+      # AGENTS.md).
+      - dependency-name: arto-lsp
+      - dependency-name: llama-cpp-2
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        update-types: [minor, patch]
