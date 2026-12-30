@@ -1,0 +1,49 @@
+# What `cargo about` folds into THIRD-PARTY-LICENSES: see `just licenses`.
+# The list is what the engine's executables may carry; a dependency under
+# another license fails the generation rather than slipping into a release.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "0BSD",
+    "MPL-2.0",
+    "ISC",
+    "Unicode-3.0",
+]
+# Only what the executables link: the build tools (cmake, bindgen) and the
+# test helpers stay out.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# The dependency sets of the five released targets.
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+]
+
+# The sys crate compiles llama.cpp and ggml into the executable. Their license
+# is the file in the vendored checkout, not the crate's own, and two kernels
+# carry notices of their own: llamafile's matrix multiplication and YaRN's
+# rotary embedding.
+[llama-cpp-sys-2.clarify]
+license = "MIT"
+
+[[llama-cpp-sys-2.clarify.files]]
+path = "llama.cpp/LICENSE"
+license = "MIT"
+checksum = "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"
+
+[[llama-cpp-sys-2.clarify.files]]
+path = "llama.cpp/ggml/src/ggml-cpu/llamafile/sgemm.cpp"
+license = "MIT"
+checksum = "08b820564baaf70af73099bdbb0f1a0d69b3362a55d4564160b0e3e3b6648116"
+start = "// Copyright 2024 Mozilla Foundation"
+end = "// SOFTWARE."
+
+[[llama-cpp-sys-2.clarify.files]]
+path = "llama.cpp/ggml/src/ggml-cpu/ops.cpp"
+license = "MIT"
+checksum = "7ccc892f0e072ceadb8ababd5ee0c79102f30c19a0828a77ad8bc3987de48419"
+start = "// YaRN algorithm based on"
+end = "Bowen Peng."

@@ -2,13 +2,20 @@
 
 use std::io::BufReader;
 
+/// The licenses of everything the executable links, folded into it since an
+/// extension is one file with nothing beside it.
+const THIRD_PARTY_LICENSES: &str = include_str!("../THIRD-PARTY-LICENSES");
+
 fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("--help" | "-h") => {
             println!(
                 "arto-engine-llama: runs GGUF models for Arto's Built-in lenses.\n\n\
                  Arto starts it when a lens needs a model and talks to it over standard\n\
-                 input and output; it is not run by hand."
+                 input and output; it is not run by hand.\n\n\
+                 Options:\n  \
+                 --version, -V  the version and the CPU floor it was built for\n  \
+                 --licenses     the licenses of the software it links"
             );
             return;
         }
@@ -19,6 +26,10 @@ fn main() {
                 env!("CARGO_PKG_VERSION"),
                 arto_engine_llama::cpu::FLOOR
             );
+            return;
+        }
+        Some("--licenses") => {
+            print!("{THIRD_PARTY_LICENSES}");
             return;
         }
         _ => {}
