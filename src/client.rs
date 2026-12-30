@@ -4,6 +4,7 @@
 //! when a lens needs it, ask it for texts from any thread, and give up on a
 //! request by dropping its future.
 
+use crate::protocol;
 use crate::protocol::*;
 use arto_lsp::{
     Message, Notification, Request, RequestId, ResponseError, read_message, write_message,
@@ -287,14 +288,14 @@ impl Client {
         context_length: Option<u32>,
         texts: Vec<String>,
         timeout: Duration,
-    ) -> Result<Vec<String>, ClientError> {
+    ) -> Result<Vec<protocol::Answer>, ClientError> {
         let params = ChatParams {
             model: Some(model.to_string()),
             system,
             context_length,
             texts,
         };
-        let result: TextsResult = self.ask(CHAT, &params, timeout).await?;
+        let result: ChatResult = self.ask(CHAT, &params, timeout).await?;
         Ok(result.texts)
     }
 }

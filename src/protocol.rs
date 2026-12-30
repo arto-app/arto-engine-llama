@@ -175,10 +175,33 @@ pub struct ChatParams {
     pub texts: Vec<String>,
 }
 
-/// The answers, one for each text and in the same order.
+/// The translations, one for each text and in the same order; a text
+/// without one fails the request, as Arto's in-process engine did.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TextsResult {
     pub texts: Vec<String>,
+}
+
+/// The chat answers, one entry for each text and in the same order: a
+/// text that ends without an answer takes nothing from the others.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChatResult {
+    pub texts: Vec<Answer>,
+}
+
+/// A chat answer, or why there is none.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Answer {
+    Text { text: String },
+    Failed { error: AnswerError },
+}
+
+/// Why a text has no answer, with the codes of the table above.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnswerError {
+    pub code: i64,
+    pub message: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

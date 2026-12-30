@@ -94,6 +94,9 @@ impl Translator for InProcess {
         )
         .await
         .map_err(|_| "timed out".to_string())?
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()
         .map_err(|error| error.to_string())
     }
 }

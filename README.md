@@ -28,7 +28,7 @@ order they finish.
 | --- | --- | --- |
 | `initialize` (request) | Arto | `{"protocolVersion": 1}`. Answered with the engine's `name`, `version` and `backend` (`metal`, `vulkan`, `cpu`), its `capabilities` (below) and the `devices` it found, each with ggml's own backend name (`MTL`, `Vulkan`, `CPU`), description and memory |
 | `engine/translate` (request) | Arto | `model`: the absolute path of a GGUF file Arto has downloaded and checked, left out when the engine needs none; `direction`: `"ja-en"` or `{"from": "auto" \| "en" \| "ja", "to": "en" \| "ja"}`, as `translation.direction` in `config.json`; `texts`. Answered with `texts`, one answer for each in the same order |
-| `engine/chat` (request) | Arto | `model`, as above; `system` and `contextLength`, optional; `texts`. Answered the same way, through the model's own chat template |
+| `engine/chat` (request) | Arto | `model`, as above; `system` and `contextLength`, optional; `texts`. Answered with `texts`, one entry for each in the same order, through the model's own chat template: `{"text": …}`, or `{"error": {"code", "message"}}` when that text alone failed (ran out of tokens, `-32022`). The request as a whole fails only for what no text can answer: a missing model, a cancellation, the engine being replaced |
 | `engine/progress` (notification) | engine | `model` and `loaded`, 0 to 1, while a model loads: at the start, every two percent, and at the end |
 | `$/cancelRequest` (notification) | Arto | `{"id": …}`: give up on a request. LSP's own. The request is answered with error `-32800` |
 | `exit` (notification) | Arto | The session is over; the engine exits. Closing its input means the same |
@@ -211,13 +211,16 @@ own runs over the whole page are in the `*-measure.jsonl` files beside them
 The chat failure on Linux is not a Linux bug but a property of greedy
 decoding that the numeric difference between backends exposed: the same
 model answered the same Japanese question on Metal and looped on the CPU.
-The engine keeps Arto's in-process sampling (greedy, no repetition penalty)
-so that the translations stay comparable, and it answers a request as a
-whole, so one looping text fails the whole `engine/chat` request with
-`-32022` while the other texts' answers are thrown away. Two things to
-decide before chat is relied on: whether chat gets a repetition penalty (or
-a sampler of its own) while translation stays greedy, and whether an error
-should be reported for each text instead of for the request.
+Arto's in-process code samples the same way for chat as for translation
+(`temperature: 0`, no repetition penalty), so the loop happens there under
+the same conditions; the engine keeps that sampling so that the two stay
+comparable, and the loop is recorded as an open issue rather than changed
+here: a sampler of its own for chat (a repetition penalty, or temperature)
+while translation stays greedy. What did change is the answer's shape:
+`engine/chat` reports an error for each text, so the looping text comes
+back as `{"error": {"code": -32022, …}}` and the others as `{"text": …}`;
+a translation request still fails as a whole, since a page with a hole in
+it is not a translation.
 
 ### For CI
 

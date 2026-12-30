@@ -97,7 +97,7 @@ struct Request {
     key: String,
     task: Task,
     texts: Vec<String>,
-    reply: oneshot::Sender<Result<Vec<String>, Error>>,
+    reply: oneshot::Sender<Result<Answers, Error>>,
 }
 
 static SENDER: LazyLock<mpsc::Sender<Request>> = LazyLock::new(|| {
@@ -132,12 +132,13 @@ pub fn device() -> Option<llama_cpp_2::LlamaBackendDevice> {
         .cloned()
 }
 
+/// Each text's answer, or why it has none, in the order of the texts.
+pub type Answers = Vec<Result<String, Error>>;
+
 /// Answer `texts` with `model`; dropping the future gives the request up.
-pub async fn complete(
-    model: PathBuf,
-    task: Task,
-    texts: Vec<String>,
-) -> Result<Vec<String>, Error> {
+/// The outer error is the request's (the model or the engine failed); a
+/// text that ends without an answer fails alone.
+pub async fn complete(model: PathBuf, task: Task, texts: Vec<String>) -> Result<Answers, Error> {
     let (reply, result) = oneshot::channel();
     SENDER
         .send(Request {
@@ -279,7 +280,7 @@ trait Inference {
 /// A request being answered, its texts started in order.
 struct Active {
     request: Request,
-    answers: Vec<Option<String>>,
+    answers: Vec<Option<Result<String, Error>>>,
     started: usize,
 }
 
@@ -337,9 +338,22 @@ impl<E: Inference> Schedule<E> {
         Some(self.active.remove(index).1)
     }
 
-    fn finish(&mut self, id: u64, result: Result<Vec<String>, Error>) {
+    fn finish(&mut self, id: u64, result: Result<Answers, Error>) {
         if let Some(active) = self.take(id) {
             let _ = active.request.reply.send(result);
+        }
+    }
+
+    /// Record how text `text` of request `id` ended, and answer the request
+    /// once every text has.
+    fn settle(&mut self, id: u64, text: usize, result: Result<String, Error>) {
+        let Some((_, active)) = self.active.iter_mut().find(|(owner, _)| *owner == id) else {
+            return;
+        };
+        active.answers[text] = Some(result);
+        if active.answers.iter().all(Option::is_some) {
+            let answers = active.answers.drain(..).flatten().collect();
+            self.finish(id, Ok(answers));
         }
     }
 
@@ -377,7 +391,12 @@ impl<E: Inference> Schedule<E> {
                     self.sequences[sequence] = Some((id, text));
                 }
                 Ok(false) => return,
-                Err(error) => self.finish(id, Err(error)),
+                // A text the engine cannot start (empty, or longer than the
+                // context) fails alone, as one it cannot finish does.
+                Err(error) => {
+                    active.started += 1;
+                    self.settle(id, text, Err(error));
+                }
             }
         }
     }
@@ -389,19 +408,7 @@ impl<E: Inference> Schedule<E> {
             let Some((id, text)) = self.sequences[sequence].take() else {
                 continue;
             };
-            let Some((_, active)) = self.active.iter_mut().find(|(owner, _)| *owner == id) else {
-                continue;
-            };
-            match result {
-                Ok(answer) => {
-                    active.answers[text] = Some(answer);
-                    if active.answers.iter().all(Option::is_some) {
-                        let answers = active.answers.drain(..).flatten().collect();
-                        self.finish(id, Ok(answers));
-                    }
-                }
-                Err(error) => self.finish(id, Err(error)),
-            }
+            self.settle(id, text, result);
         }
         Ok(())
     }
@@ -767,9 +774,9 @@ mod tests {
         }
     }
 
-    type Answers = oneshot::Receiver<Result<Vec<String>, Error>>;
+    type Reply = oneshot::Receiver<Result<Answers, Error>>;
 
-    fn request(key: &str, texts: &[&str]) -> (Request, Answers) {
+    fn request(key: &str, texts: &[&str]) -> (Request, Reply) {
         let (reply, result) = oneshot::channel();
         let request = Request {
             model: PathBuf::from("/model.gguf"),
@@ -802,9 +809,9 @@ mod tests {
 
         serve_all(fake, vec![long, several]).await;
 
-        assert_eq!(long_answers.await.unwrap().unwrap(), ["ABCDEFGH"]);
+        assert_eq!(texts(long_answers.await.unwrap().unwrap()), ["ABCDEFGH"]);
         assert_eq!(
-            several_answers.await.unwrap().unwrap(),
+            texts(several_answers.await.unwrap().unwrap()),
             ["ABCD", "AB", "ABC"]
         );
         // One after another they would take as many steps as there are
@@ -812,16 +819,28 @@ mod tests {
         assert_eq!(seen.lock().unwrap().steps, 8);
     }
 
+    /// The texts of answers that all succeeded.
+    fn texts(answers: Answers) -> Vec<String> {
+        answers.into_iter().map(Result::unwrap).collect()
+    }
+
     #[tokio::test]
-    async fn a_text_without_an_answer_fails_its_own_request_alone() {
+    async fn a_text_without_an_answer_fails_alone() {
         let (fake, _) = Fake::new(2);
-        let (failing, failed) = request("m", &["fail", "abcdefgh", "never"]);
+        let (mixed, mixed_answers) = request("m", &["fail", "abcdefgh", "other"]);
         let (other, answers) = request("m", &["abcdefgh"]);
 
-        serve_all(fake, vec![failing, other]).await;
+        serve_all(fake, vec![mixed, other]).await;
 
-        assert!(matches!(failed.await.unwrap(), Err(Error::InvalidOutput)));
-        assert_eq!(answers.await.unwrap().unwrap(), ["ABCDEFGH"]);
+        assert_eq!(
+            mixed_answers.await.unwrap().unwrap(),
+            [
+                Err(Error::InvalidOutput),
+                Ok("ABCDEFGH".to_string()),
+                Ok("OTHER".to_string())
+            ]
+        );
+        assert_eq!(texts(answers.await.unwrap().unwrap()), ["ABCDEFGH"]);
     }
 
     #[tokio::test]
@@ -846,7 +865,7 @@ mod tests {
 
         let handed_back = serve_all(fake, vec![first, other]).await;
 
-        assert_eq!(answers.await.unwrap().unwrap(), ["ABCDEFGH"]);
+        assert_eq!(texts(answers.await.unwrap().unwrap()), ["ABCDEFGH"]);
         assert_eq!(handed_back.unwrap().texts, ["elsewhere"]);
         assert_eq!(seen.lock().unwrap().started, ["abcdefgh"]);
     }
@@ -883,8 +902,8 @@ mod tests {
             serve(&mut receiver, fake, first, IDLE).await;
         });
 
-        assert_eq!(first_answers.await.unwrap().unwrap(), ["FIRST"]);
-        assert_eq!(second_answers.await.unwrap().unwrap(), ["SECOND"]);
+        assert_eq!(texts(first_answers.await.unwrap().unwrap()), ["FIRST"]);
+        assert_eq!(texts(second_answers.await.unwrap().unwrap()), ["SECOND"]);
         assert_eq!(seen.lock().unwrap().started, ["First", "Second"]);
         assert_eq!(seen.lock().unwrap().dropped, 0);
         tokio::time::advance(IDLE).await;

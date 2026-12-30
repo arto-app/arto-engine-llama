@@ -196,6 +196,7 @@ pub fn serve(mut reader: impl BufRead, writer: impl Write + Send + 'static) -> s
             }
             Message::Request(request) => match job(&request) {
                 Ok((model, task, texts)) => {
+                    let per_text = matches!(task, Task::Chat { .. });
                     let (cancel, cancelled) = oneshot::channel();
                     let id = request.id.clone();
                     if let Ok(mut in_flight) = in_flight.lock() {
@@ -207,8 +208,8 @@ pub fn serve(mut reader: impl BufRead, writer: impl Write + Send + 'static) -> s
                             // Dropping the inference future gives the request
                             // up: the scheduler sees its reply closed.
                             answers = inference::complete(model, task, texts) => answers
-                                .map(|texts| serde_json::to_value(TextsResult { texts }).unwrap_or_default())
-                                .map_err(refusal),
+                                .map_err(refusal)
+                                .and_then(|answers| result_value(answers, per_text)),
                             _ = cancelled => Err(ResponseError {
                                 code: REQUEST_CANCELLED,
                                 message: "the request was cancelled".to_string(),
@@ -274,6 +275,36 @@ fn job(request: &Request) -> Result<(PathBuf, Task, Vec<String>), ResponseError>
     }
 }
 
+/// The result of a request: chat answers each text on its own, a
+/// translation request is one answer, as Arto's in-process engine gave.
+fn result_value(
+    answers: inference::Answers,
+    per_text: bool,
+) -> Result<serde_json::Value, ResponseError> {
+    let value = if per_text {
+        let texts = answers
+            .into_iter()
+            .map(|answer| match answer {
+                Ok(text) => Answer::Text { text },
+                Err(error) => {
+                    let ResponseError { code, message, .. } = refusal(error);
+                    Answer::Failed {
+                        error: AnswerError { code, message },
+                    }
+                }
+            })
+            .collect();
+        serde_json::to_value(ChatResult { texts })
+    } else {
+        let texts = answers
+            .into_iter()
+            .collect::<Result<Vec<String>, Error>>()
+            .map_err(refusal)?;
+        serde_json::to_value(TextsResult { texts })
+    };
+    value.map_err(|error| ResponseError::new(ErrorCode::InternalError, error.to_string()))
+}
+
 /// This engine ships no model, so every request names one.
 fn model_file(model: Option<String>) -> Result<PathBuf, ResponseError> {
     model.map(PathBuf::from).ok_or_else(|| {
@@ -298,6 +329,23 @@ mod tests {
             .collect();
         assert_eq!(seen, [true, false, false, true, false, true, true, true]);
         assert!(gate.passes(model, 0.0), "a later load starts over");
+    }
+
+    #[test]
+    fn a_chat_answers_each_text_and_a_translation_fails_whole() {
+        let answers: inference::Answers = vec![Ok("yes".to_string()), Err(Error::InvalidOutput)];
+        let chat = result_value(answers.clone(), true).unwrap();
+        assert_eq!(
+            chat,
+            serde_json::json!({"texts": [
+                {"text": "yes"},
+                {"error": {"code": INVALID_OUTPUT, "message": Error::InvalidOutput.to_string()}}
+            ]})
+        );
+        let translation = result_value(answers, false).unwrap_err();
+        assert_eq!(translation.code, INVALID_OUTPUT);
+        let whole = result_value(vec![Ok("yes".to_string())], false).unwrap();
+        assert_eq!(whole, serde_json::json!({"texts": ["yes"]}));
     }
 
     #[test]
