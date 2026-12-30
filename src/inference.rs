@@ -243,9 +243,15 @@ fn context<'a>(
         .with_n_ubatch(512)
         .with_n_seq_max(u32::try_from(width(task)).map_err(runtime_error)?)
         .with_kv_unified(true)
-        .with_n_threads(6)
-        .with_n_threads_batch(6);
+        .with_n_threads(threads())
+        .with_n_threads_batch(threads());
     model.new_context(backend, params).map_err(runtime_error)
+}
+
+// A fixed count oversubscribes a small machine, and ggml's spinning workers
+// then stall each other; the cores this process may run on is the ceiling.
+fn threads() -> i32 {
+    std::thread::available_parallelism().map_or(1, |n| i32::try_from(n.get()).unwrap_or(i32::MAX))
 }
 
 /// A sequence whose text has ended, and the answer or why there is none.
@@ -491,6 +497,10 @@ impl Sequence {
         }
         self.remaining -= 1;
         if self.remaining == 0 {
+            tracing::debug!(
+                tail = %String::from_utf8_lossy(&self.bytes[self.bytes.len().saturating_sub(240)..]),
+                "the answer used up its room before an end token"
+            );
             return Some(Err(Error::InvalidOutput));
         }
         self.input.push(token);
