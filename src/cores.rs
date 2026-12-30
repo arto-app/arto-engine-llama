@@ -183,10 +183,10 @@ mod windows {
             let Some(record) = bytes.get(offset..offset + size.max(HEADER)) else {
                 break;
             };
-            if relationship == RelationProcessorCore {
-                if let Some(class) = record.get(CLASS) {
-                    classes.push(u32::from(*class));
-                }
+            if relationship == RelationProcessorCore
+                && let Some(class) = record.get(CLASS)
+            {
+                classes.push(u32::from(*class));
             }
             offset += size.max(HEADER);
         }
