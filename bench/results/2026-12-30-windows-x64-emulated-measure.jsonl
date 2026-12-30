@@ -1,0 +1,26 @@
+{"note":"the x86_64 kit (scripts/measure.ps1, bench.exe and arto-engine-llama.exe cross-built by scripts/build.cmd x64) under x64 emulation in the Windows 11 arm64 virtual machine (4 cores, no GPU, CPU backend), 301 texts; the all-in-one request hit bench's then 120 s default timeout, which the summary line did not yet report"}
+{"capabilities":{"chat":true,"concurrency":16,"modelFile":"required","progress":true,"translate":true},"devices":[{"backend":"CPU","description":"virt-11.2","memoryTotal":8581857280,"name":"CPU"}],"engine":{"backend":"cpu","name":"arto-engine-llama","version":"0.0.0"},"mode":"engine","progressNotifications":21,"startedMs":137.95833399999998}
+{"coldMs":11775.97925,"failed":0,"firstMs":8647.545417,"mode":"engine","run":1,"texts":301,"totalMs":500105.42254199996}
+{"coldMs":null,"failed":0,"firstMs":8162.9644579999995,"mode":"engine","run":2,"texts":301,"totalMs":414706.2455}
+{"coldMs":null,"failed":0,"firstMs":9047.598916,"mode":"engine","run":3,"texts":301,"totalMs":517901.8665}
+{"mode":"engine","run":"all-in-one","texts":301,"totalMs":120023.315875}
+{"clientPeakRssBytes":0,"mode":"engine","peakRssBytes":null}
+{"afterCrash":"the engine is no longer running","answered":0,"disconnected":301,"failed":301,"mode":"crash","settledMs":4.1449169999999995,"texts":301}
+{"afterCancel":{"Ok":"answered"},"cancelled":150,"cancelledAtMs":9748.913999999999,"keptAnswered":150,"keptAsked":150,"mode":"cancel","texts":301,"totalMs":224136.642375}
+{"note":"the same kit again, bench and the engine rebuilt with the failed count and measure.ps1 allowing 900 s a request"}
+{"capabilities":{"chat":true,"concurrency":16,"modelFile":"required","progress":true,"translate":true},"devices":[{"backend":"CPU","description":"virt-11.2","memoryTotal":8581857280,"name":"CPU"}],"engine":{"backend":"cpu","name":"arto-engine-llama","version":"0.0.0"},"mode":"engine","progressNotifications":21,"startedMs":137.95833399999998}
+{"coldMs":11775.97925,"failed":0,"firstMs":8647.545417,"mode":"engine","run":1,"texts":301,"totalMs":500105.42254199996}
+{"coldMs":null,"failed":0,"firstMs":8162.9644579999995,"mode":"engine","run":2,"texts":301,"totalMs":414706.2455}
+{"coldMs":null,"failed":0,"firstMs":9047.598916,"mode":"engine","run":3,"texts":301,"totalMs":517901.8665}
+{"mode":"engine","run":"all-in-one","texts":301,"totalMs":120023.315875}
+{"clientPeakRssBytes":0,"mode":"engine","peakRssBytes":null}
+{"afterCrash":"the engine is no longer running","answered":0,"disconnected":301,"failed":301,"mode":"crash","settledMs":4.1449169999999995,"texts":301}
+{"afterCancel":{"Ok":"answered"},"cancelled":150,"cancelledAtMs":9748.913999999999,"keptAnswered":150,"keptAsked":150,"mode":"cancel","texts":301,"totalMs":224136.642375}
+{"capabilities":{"chat":true,"concurrency":16,"modelFile":"required","progress":true,"translate":true},"devices":[{"backend":"CPU","description":"virt-11.2","memoryTotal":8581857280,"name":"CPU"}],"engine":{"backend":"cpu","name":"arto-engine-llama","version":"0.0.0"},"mode":"engine","progressNotifications":21,"startedMs":42.046167000000004}
+{"coldMs":1876.850792,"failed":0,"firstMs":5578.863625,"mode":"engine","run":1,"texts":301,"totalMs":422894.380417}
+{"coldMs":null,"failed":0,"firstMs":8339.078416999999,"mode":"engine","run":2,"texts":301,"totalMs":453136.09995899996}
+{"coldMs":null,"failed":0,"firstMs":8201.066875,"mode":"engine","run":3,"texts":301,"totalMs":641243.184959}
+{"failed":0,"mode":"engine","run":"all-in-one","texts":301,"totalMs":613685.08775}
+{"clientPeakRssBytes":0,"mode":"engine","peakRssBytes":null}
+{"afterCrash":"the engine is no longer running","answered":0,"disconnected":301,"failed":301,"mode":"crash","settledMs":4.250125000000001,"texts":301}
+{"afterCancel":{"Ok":"answered"},"cancelled":150,"cancelledAtMs":9344.253833,"keptAnswered":150,"keptAsked":150,"mode":"cancel","texts":301,"totalMs":273831.687083}

@@ -182,9 +182,9 @@ row is what makes any of them safe:
 
 The refusal is checked on the Mac with a floor it lacks (`armv8.2-a+sve`):
 `initialize` answered `-32024` in 6.5 ms, and the default build answers as
-before. Not checked: that a processor without dotprod is refused rather
-than killed, which needs one (`qemu-aarch64 -cpu cortex-a53` on a dotprod
-build; see the CI list). The check also covers what the base version
+before. A processor without dotprod (`qemu-aarch64 -cpu cortex-a53`
+running the Linux dotprod build) is refused the same way, naming `lse` and
+`dotprod`, rather than killed by an illegal instruction. The check also covers what the base version
 implies: `armv8.1-a` and later let the compiler emit LSE atomics anywhere in
 the backend, so `lse` is required with them.
 
@@ -204,7 +204,10 @@ numbers quoted for comparison are the same 20 texts on Metal. Raw lines are
 in `bench/results/2026-12-30-linux-arm64-vm.jsonl` and
 `bench/results/2026-12-30-windows-arm64-vm.jsonl`; the one-command scripts'
 own runs over the whole page are in the `*-measure.jsonl` files beside them
-(the Mac's with Metal as well).
+(the Mac's with Metal as well); the dotprod build's two runs are in
+`2026-12-30-linux-arm64-vm-dotprod-measure.jsonl` and the x64 kit's emulated
+run in `2026-12-30-windows-x64-emulated-measure.jsonl`, each with its first
+run's translations in the `-translation.txt` beside it.
 
 | Measure | Linux arm64 | Windows arm64 |
 | --- | --- | --- |
@@ -221,7 +224,11 @@ own runs over the whole page are in the `*-measure.jsonl` files beside them
 | Engine against wllama | 3.5 times faster on four threads; equal on one (24.4 s against 23.8 s) | |
 | The CPU backend compiled for `armv8.2-a+dotprod` (experiment, CPU-only build) | 1.67 s, 1.71 s on four threads; 5.65 s, 5.62 s on one core; peak 1.12 GB; translations identical to the armv8-a build's. `+i8mm` on top changes nothing (1.72 s, 1.74 s; 5.9 s, 5.8 s) | not built |
 | Translations against Metal, all in one request | 19 of 20 identical, one differs in word choice | 18 of 20; 19 of 20 against Linux |
-| The whole page (301 texts) through `scripts/measure.sh` / `measure.ps1`, three runs | 106.0 s, 109.2 s, 113.1 s; all in one request 114.9 s; first translation 2.1–2.4 s; cold start 0.74 s; peak 860 MB; crash settled in 6.8 ms with 301 `Disconnected`; 150 cancelled, the kept 150 answered | 149.7 s, 153.3 s, 157.1 s; all in one 120.0 s; first 2.3–3.4 s; cold 1.19 s; peak not measured (bench reads it through `getrusage`, which Windows lacks); crash 0.7 ms, 301 `Disconnected`; 150 cancelled, 150 answered. Both machines drift about 3 % slower run after run |
+| The whole page (301 texts) through `scripts/measure.sh` / `measure.ps1`, three runs | 106.0 s, 109.2 s, 113.1 s; all in one request 114.9 s; first translation 2.1–2.4 s; cold start 0.74 s; peak 860 MB; crash settled in 6.8 ms with 301 `Disconnected`; 150 cancelled, the kept 150 answered | 149.7 s, 153.3 s, 157.1 s; the one request of 301 texts hit bench's then 120 s default timeout (a limit, not a time; the scripts now allow 900 s); first 2.3–3.4 s; cold 1.19 s; peak not measured (bench reads it through `getrusage`, which Windows lacks); crash 0.7 ms, 301 `Disconnected`; 150 cancelled, 150 answered. Both machines drift about 3 % slower run after run |
+| The whole page on the CPU backend compiled for `armv8.2-a+dotprod` by `scripts/build.sh`, three runs, twice | 75.2 s (the model's first read from disk since boot), 38.7 s, 38.9 s; again later, while the Windows machine ran its emulated measurement on the same host: 44.2 s, 39.5 s, 46.9 s; all in one request 39.5 s and 45.1 s; first translation 0.72–0.94 s; cold start 0.92–1.12 s; peak 1.18 GB; crash settled in 8.9 ms with 301 `Disconnected`; 150 cancelled, the kept 150 answered. Against the armv8-a build's 106–113 s, 2.8 times faster | not built: clang-cl with `GGML_CPU_ARM_ARCH=armv8.2-a+dotprod` through `scripts\build.cmd` is still to be run |
+| The same page translated twice by the same build on the same machine | 263 of 301 paragraphs identical between the two dotprod runs, 262 against the one request; the rest differ in word choice (快晴 against 晴れた, 海図 against 港図). With sixteen requests in flight a text is decoded beside different neighbours each run, and the CPU backend's result depends on the batch. 264 of 301 identical to the Mac's Metal page | the emulated x64 run below: 267 of 301 identical to the Mac's, 260 to the Linux dotprod run |
+| A processor below the floor (`qemu-aarch64 -cpu cortex-a53` running the dotprod build) | `initialize` answers `-32024`, "this processor lacks lse, dotprod; the CPU backend was compiled for armv8.2-a+dotprod"; no illegal instruction | |
+| The x86_64 executables, built by `scripts/build.sh --target x86_64-unknown-linux-gnu` and `scripts\build.cmd x64`, laid out as a kit (`bin/`, `bench/lighthouse.md`, `scripts/measure.*`, a README) | `--version` and `initialize` (backend `cpu`) answer under qemu-user; not run further | `measure.ps1` ran to the end under x64 emulation on the arm64 machine: 500 s, 415 s, 518 s for the 301 texts, about 3.3 times the native arm64 build's; first 8.2–9.0 s; cold 11.8 s; crash 4.1 ms, 301 `Disconnected`; 150 cancelled, 150 answered; the one request of 301 texts hit the 120 s limit, which is what exposed it. Again with 900 s allowed and bench reporting failures: 423 s, 453 s, 641 s; the one request 614 s, no failure; crash 4.3 ms; 150 cancelled, 150 answered. Emulated times swing by half from run to run |
 | Crash mid-page | settled in 5.7 ms, 20 requests `Disconnected` | 3.2 ms, 20 `Disconnected` |
 | Cancelling half a page | 10 cancelled, the kept 9 answered, a request after it answered | 10 cancelled, the kept 9 answered, a request after it answered (with the six-thread engine the kept ones had still been waiting at the 120 s timeout) |
 | Client gone | the engine exits within 3 s of its stdin closing | |
@@ -242,8 +249,12 @@ own runs over the whole page are in the `*-measure.jsonl` files beside them
 - Thread count on hybrid CPUs (performance and efficiency cores, SMT):
   `available_parallelism` counts logical cores; llama.cpp's own tools use
   physical ones.
-- Whether x86_64 builds start and translate at all: they were cross-built
-  and link-checked only.
+- How the x86_64 builds fare on an x86_64 processor: the Windows one
+  translated the whole page under x64 emulation on the arm64 machine, the
+  Linux one answered `initialize` under qemu-user, and neither has met a real
+  one. Both are laid out as one-command kits (the executables, bench, the
+  document, the script, and a README naming the model's URL and SHA-256),
+  kept outside the repository.
 
 The chat failure on Linux is not a Linux bug but a property of greedy
 decoding that the numeric difference between backends exposed: the same

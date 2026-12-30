@@ -1,0 +1,18 @@
+{"note":"scripts/measure.sh in the Debian 13 arm64 virtual machine (4 cores, no GPU, CPU backend compiled for armv8.2-a+dotprod through scripts/build.sh), 301 texts; the model had not been read since the machine started, so the first run paid for the page cache"}
+{"capabilities":{"chat":true,"concurrency":16,"modelFile":"required","progress":true,"translate":true},"devices":[{"backend":"CPU","description":"CPU","memoryTotal":8320028672,"name":"CPU"}],"engine":{"backend":"cpu","name":"arto-engine-llama","version":"0.0.0"},"mode":"engine","progressNotifications":21,"startedMs":12.614581999999999}
+{"coldMs":1122.550368,"failed":0,"firstMs":722.558579,"mode":"engine","run":1,"texts":301,"totalMs":75210.561795}
+{"coldMs":null,"failed":0,"firstMs":852.4916649999999,"mode":"engine","run":2,"texts":301,"totalMs":38650.794739}
+{"coldMs":null,"failed":0,"firstMs":830.769149,"mode":"engine","run":3,"texts":301,"totalMs":38856.419529}
+{"mode":"engine","run":"all-in-one","texts":301,"totalMs":39478.528281000006}
+{"clientPeakRssBytes":13320192,"mode":"engine","peakRssBytes":1179508736}
+{"afterCrash":"the engine is no longer running","answered":0,"disconnected":301,"failed":301,"mode":"crash","settledMs":8.884791,"texts":301}
+{"afterCancel":{"Ok":"answered"},"cancelled":150,"cancelledAtMs":700.794562,"keptAnswered":150,"keptAsked":150,"mode":"cancel","texts":301,"totalMs":19424.625654}
+{"note":"scripts/measure.sh again on the same dotprod build with the model in the page cache, while the Windows machine ran its emulated measurement on the same host"}
+{"capabilities":{"chat":true,"concurrency":16,"modelFile":"required","progress":true,"translate":true},"devices":[{"backend":"CPU","description":"CPU","memoryTotal":8320028672,"name":"CPU"}],"engine":{"backend":"cpu","name":"arto-engine-llama","version":"0.0.0"},"mode":"engine","progressNotifications":21,"startedMs":11.808927}
+{"coldMs":915.337344,"failed":0,"firstMs":777.427304,"mode":"engine","run":1,"texts":301,"totalMs":44209.269006}
+{"coldMs":null,"failed":0,"firstMs":935.539476,"mode":"engine","run":2,"texts":301,"totalMs":39492.864383}
+{"coldMs":null,"failed":0,"firstMs":785.606431,"mode":"engine","run":3,"texts":301,"totalMs":46921.096606}
+{"mode":"engine","run":"all-in-one","texts":301,"totalMs":45084.754467000006}
+{"clientPeakRssBytes":13389824,"mode":"engine","peakRssBytes":1179709440}
+{"afterCrash":"the engine is no longer running","answered":0,"disconnected":301,"failed":301,"mode":"crash","settledMs":9.857573,"texts":301}
+{"afterCancel":{"Ok":"answered"},"cancelled":150,"cancelledAtMs":782.706008,"keptAnswered":150,"keptAsked":150,"mode":"cancel","texts":301,"totalMs":20549.402272000003}
