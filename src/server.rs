@@ -6,8 +6,8 @@
 use crate::inference::{self, Error, Task};
 use crate::protocol::*;
 use arto_lsp::{
-    ErrorCode, Message, Notification, Outcome, Request, RequestId, Response, ResponseError,
-    read_message, write_message,
+    ErrorCode, Message, Notification, Request, RequestId, Response, ResponseError, read_message,
+    write_message,
 };
 use serde::de::DeserializeOwned;
 use std::collections::HashMap;
@@ -228,9 +228,4 @@ fn job(request: &Request) -> Result<(PathBuf, Task, Vec<String>), ResponseError>
             format!("no method {method}"),
         )),
     }
-}
-
-/// Whether `response` answered with a result.
-pub fn succeeded(response: &Response) -> bool {
-    matches!(response.outcome, Outcome::Result(_))
 }
