@@ -22,8 +22,8 @@ mkdir -p "$out"
   command -v system_profiler >/dev/null 2>&1 && system_profiler SPDisplaysDataType 2>/dev/null | head -20
 } > "$out/system.txt" 2>&1 || true
 {
-  "$bench" --mode engine --engine "$engine" --model "$model" --doc "$doc" --runs 3 --out "$out"
-  "$bench" --mode crash  --engine "$engine" --model "$model" --doc "$doc" --out "$out"
-  "$bench" --mode cancel --engine "$engine" --model "$model" --doc "$doc" --out "$out"
+  "$bench" --mode engine --engine "$engine" --model "$model" --doc "$doc" --runs 3 --out "$out" --timeout 900
+  "$bench" --mode crash  --engine "$engine" --model "$model" --doc "$doc" --out "$out" --timeout 900
+  "$bench" --mode cancel --engine "$engine" --model "$model" --doc "$doc" --out "$out" --timeout 900
 } 2> "$out/stderr.txt" | tee "$out/summary.jsonl"
 echo "results in $out; send the directory (tar czf $out.tgz $out)"

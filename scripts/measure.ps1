@@ -38,7 +38,7 @@ function Invoke-Bench([string]$Mode, [string[]]$More) {
   [IO.File]::AppendAllText($summary, [IO.File]::ReadAllText($lines))
   Get-Content $lines
 }
-Invoke-Bench engine @('--runs', '3')
-Invoke-Bench crash @()
-Invoke-Bench cancel @()
+Invoke-Bench engine @('--runs', '3', '--timeout', '900')
+Invoke-Bench crash @('--timeout', '900')
+Invoke-Bench cancel @('--timeout', '900')
 Write-Host "results in $Out; send the directory (Compress-Archive $Out $Out.zip)"

@@ -219,7 +219,7 @@ async fn measure(translator: impl Translator, options: &Options, texts: &[String
     };
     println!(
         "{}",
-        serde_json::json!({"mode": options.mode, "run": "all-in-one", "texts": texts.len(), "totalMs": ms(elapsed)})
+        serde_json::json!({"mode": options.mode, "run": "all-in-one", "texts": texts.len(), "totalMs": ms(elapsed), "failed": answers.iter().filter(|answer| answer.is_err()).count()})
     );
     record(
         &options.out,
