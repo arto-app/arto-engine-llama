@@ -175,6 +175,31 @@
               clangxx = pkgs.writeShellScript "darwin-clang++" ''
                 exec ${llvm.clang-unwrapped}/bin/clang++ --config=${clangConfig} "$@"
               '';
+              # What clang compiles an Objective-C `@available` check into. On
+              # a Mac it comes from compiler-rt, which this toolchain does not
+              # have for the target; dyld's own check is what compiler-rt
+              # calls as well.
+              availability = pkgs.runCommand "darwin-availability" { } ''
+                cat > availability.c <<'EOF'
+                #include <stdbool.h>
+                #include <stdint.h>
+                typedef struct {
+                  uint32_t platform;
+                  uint32_t version;
+                } dyld_build_version_t;
+                extern bool _availability_version_check(uint32_t count, const dyld_build_version_t versions[]);
+                int32_t __isPlatformVersionAtLeast(uint32_t platform, uint32_t major, uint32_t minor, uint32_t subminor) {
+                  dyld_build_version_t version = { platform, (major << 16) | (minor << 8) | subminor };
+                  return _availability_version_check(1, &version);
+                }
+                int32_t __isOSVersionAtLeast(int32_t major, int32_t minor, int32_t subminor) {
+                  return __isPlatformVersionAtLeast(1, major, minor, subminor);
+                }
+                EOF
+                ${clang} -O2 -c availability.c -o availability.o
+                mkdir -p "$out/lib"
+                ${llvm.llvm}/bin/llvm-ar rcs "$out/lib/libdarwin-availability.a" availability.o
+              '';
             in
             pkgs.mkShell {
               packages = [
@@ -188,6 +213,7 @@
               AR_aarch64_apple_darwin = "${llvm.llvm}/bin/llvm-ar";
               RANLIB_aarch64_apple_darwin = "${llvm.llvm}/bin/llvm-ranlib";
               CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER = clang;
+              CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS = "-C link-arg=${availability}/lib/libdarwin-availability.a";
               SDKROOT = pkgs.runCommand "macos-sdk-26.1" { } ''
                 mkdir -p "$out"
                 tar -xJf ${
