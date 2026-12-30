@@ -23,6 +23,8 @@ struct Options {
     out: PathBuf,
     timeout: Duration,
     device: DeviceChoice,
+    /// How many of the document's texts to use; all of them when `None`.
+    limit: Option<usize>,
 }
 
 fn options() -> Options {
@@ -35,6 +37,7 @@ fn options() -> Options {
         out: PathBuf::from("bench-out"),
         timeout: Duration::from_secs(120),
         device: DeviceChoice::Auto,
+        limit: None,
     };
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
@@ -49,6 +52,7 @@ fn options() -> Options {
             "--timeout" => {
                 options.timeout = Duration::from_secs(value.parse().expect("a number of seconds"))
             }
+            "--limit" => options.limit = Some(value.parse().expect("a number of texts")),
             "--device" => {
                 options.device = match value.as_str() {
                     "auto" => DeviceChoice::Auto,
@@ -241,7 +245,10 @@ async fn measure(translator: impl Translator, options: &Options, texts: &[String
 async fn main() {
     let options = options();
     std::fs::create_dir_all(&options.out).expect("the output directory can be made");
-    let texts = paragraphs(&options.document);
+    let mut texts = paragraphs(&options.document);
+    if let Some(limit) = options.limit {
+        texts.truncate(limit);
+    }
     let warm_up = vec!["This is a warm-up translation.".to_string()];
     match options.mode.as_str() {
         "inproc" => {

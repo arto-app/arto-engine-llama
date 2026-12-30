@@ -324,6 +324,11 @@ target/release/bench --mode crash  --model <plamo.gguf> --doc bench/lighthouse.m
 target/release/bench --mode cancel --model <plamo.gguf> --doc bench/lighthouse.md
 ```
 
+Every mode takes `--timeout <seconds>` for one request (120 by default),
+`--device cpu` to initialize the engine on the CPU as Arto does after a
+crash, and `--limit <n>` to use only the first texts of the document, which
+is what a smoke test on a runner needs.
+
 ### What would change the decision
 
 Written before the first measurement.
