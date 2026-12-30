@@ -41,6 +41,10 @@ that; Arto starts it again with `device` set to `cpu`.
 
 With `cpu`, no model is given to a GPU, in whole or in part.
 
+On the CPU, the model computes with one thread for each core of the fastest
+kind the operating system reports, and never with more threads than the
+processors the process may run on.
+
 On Linux and Windows the engine starts without a Vulkan loader
 (`libvulkan.so.1`, `vulkan-1.dll`) and uses the CPU. A Vulkan device that is
 itself software running on the CPU is not used.

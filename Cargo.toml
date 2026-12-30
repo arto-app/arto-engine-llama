@@ -57,8 +57,13 @@ tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter", "fmt"] }
 
 [target.'cfg(unix)'.dependencies]
-# Peak memory of the engine process and of bench itself, through getrusage.
+# Peak memory of the engine process and of bench itself, through getrusage,
+# and the processor's cores on macOS, through sysctl.
 libc = "0.2.186"
+
+[target.'cfg(windows)'.dependencies]
+# The processor's cores and their classes: see src/cores.rs.
+windows-sys = { version = "0.101.0", features = ["Win32_System_SystemInformation"] }
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 llama-cpp-2 = { git = "https://github.com/utilityai/llama-cpp-rs", rev = "afb9b5656b178bb8ae2feb836ef4f5729d91be59", default-features = false, features = ["metal"] }

@@ -4,6 +4,7 @@
 //! as it is: the comparison with the built-in engine is only meaningful if
 //! the two run the same code and differ in the process boundary alone.
 
+use crate::cores;
 use crate::protocol::{Direction, Language, Source};
 use llama_cpp_2::context::{LlamaContext, params::LlamaContextParams};
 use llama_cpp_2::llama_backend::LlamaBackend;
@@ -305,10 +306,21 @@ fn context<'a>(
     model.new_context(backend, params).map_err(runtime_error)
 }
 
-// A fixed count oversubscribes a small machine, and ggml's spinning workers
-// then stall each other; the cores this process may run on is the ceiling.
+// ggml's workers spin while they wait for each other, so a thread that
+// another process pushed off its core, or that sits on a slower core, holds
+// every step: the count stays within the cores of the fastest kind.
+// ARTO_ENGINE_THREADS fixes it for comparing counts.
 fn threads() -> i32 {
-    std::thread::available_parallelism().map_or(1, |n| i32::try_from(n.get()).unwrap_or(i32::MAX))
+    static THREADS: LazyLock<i32> = LazyLock::new(|| {
+        let cores = cores::detect();
+        let chosen = std::env::var("ARTO_ENGINE_THREADS")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or_else(|| cores::threads(&cores));
+        tracing::info!(threads = chosen, ?cores, "chose the CPU thread count");
+        i32::try_from(chosen).unwrap_or(i32::MAX)
+    });
+    *THREADS
 }
 
 /// A sequence whose text has ended, and the answer or why there is none.

@@ -45,6 +45,9 @@ Every mode takes:
 - `--timeout <seconds>` for one request; 120 unless set.
 - `--device cpu` to initialize the engine on the CPU, as Arto does after a
   crash.
+- `ARTO_ENGINE_THREADS=<n>` in the environment to fix the thread count the
+  CPU backend runs, for comparing counts; without it the engine chooses as
+  `docs/spec/engine.md` says.
 - `--limit <n>` to use only the first texts of the document, which is what a
   smoke test on a runner needs.
 - `--engine <executable>` and `--out <directory>` for the engine to start and
@@ -111,6 +114,14 @@ machines (4 cores, no GPU, software Vulkan through lavapipe on Linux):
 | A crash and a cancellation on Linux and Windows | | As above |
 
 
+Written before the thread-count runs on the Mac, after eight paragraphs had
+once taken 16 s on its CPU:
+
+| Measure | Expected spread | What changes the decision |
+| --- | --- | --- |
+| Eight paragraphs on the CPU of the Mac, with 18 threads (every core, the default), 12, 6 (the cores of the fastest kind), 4 and 2 | about 10 % run to run | A count more than 10 % ahead of 18 means the count must come from the cores, not the logical processors; every count within 10 % of the others means the slowness had another cause, such as the build's flags or other load |
+
+
 ## Results on macOS
 
 On 2026-12-30, on an Apple M5 Max with 128 GB, macOS 27.3.1, PLaMo 3 translate
@@ -140,6 +151,60 @@ for each tensor, which the engine has since thinned out to one every two percent
 
 A sandbox can hide the GPU: inside the one an agent's shell ran in, Metal had no
 device. These were measured outside it.
+
+Every Mac number here is from an executable whose Metal shaders are compiled
+by the system at the first start, with no shader library built ahead of time:
+the same condition as the released executable, which is compiled on Linux,
+and as the Arto build that ships today. What was checked of the released
+executable on this Mac is that it starts, answers `initialize`, translates on
+Metal and carries a valid ad-hoc signature. Whether a shader library built
+ahead of time, which only a Mac with Xcode can produce, would make it faster
+was not measured; it is a candidate for a later improvement.
+
+### Threads on the CPU
+
+On 2026-12-30, on the same Mac, the first eight paragraphs of
+`bench/lighthouse.md` with `--device cpu`, three pages of eight requests and
+one request of all eight, with the thread count fixed through
+`ARTO_ENGINE_THREADS`. The Mac reports two kinds of cores: six of the fastest
+kind (`hw.perflevel0`, named Super) and twelve of the next (named
+Performance); it names no efficiency cores.
+
+With the machine idle (92–97 % idle before each run):
+
+| Threads | Page of eight, 3 runs | All in one request | First answer |
+| --- | --- | --- | --- |
+| 18 (every core, the default until this change) | 226–335 ms | 313 ms | 179–285 ms |
+| 12 | 256–278 ms | 287 ms | 207–221 ms |
+| 6 (the cores of the fastest kind) | 455–479 ms | 492 ms | 371–392 ms |
+| 4 | 547–593 ms | 637 ms | 454–490 ms |
+| 2 | 982–1097 ms | 1839 ms | 823–851 ms |
+
+With sixteen busy processes of another session beside the engine (8–10 %
+idle), the same work:
+
+| Threads | Page of eight | All in one request | First answer |
+| --- | --- | --- | --- |
+| 18 | 122 s (1 run) | 129 s | 64 s |
+| 12 | 2.8 s (1 run) | 2.9 s | 2.5 s |
+| 6 | 594–793 ms | 571 ms | 482–677 ms |
+| 4 | 726–812 ms | 716 ms | 597–683 ms |
+| 2 | 1265–1274 ms | 1262 ms | 1051–1062 ms |
+
+Metal, for reference, answered the same eight in 93 ms beside the same
+load. The build's flags were ruled out: the executable holds the dot-product
+instructions (1116 `sdot`), BLAS is off and Accelerate on, as on Linux. The
+request's shape was ruled out: the page and the single request agree in every
+row but one.
+
+So slower cores were not the cause: idle, 18 and 12 threads are the fastest,
+and the threshold above was not reached by any smaller count. Other work on
+the machine was: with every core given a spinning thread, the loss of a few
+cores to other processes cost five hundred times, while six threads lost a
+quarter. The engine now runs one thread for each core of the fastest kind,
+six here, which costs two times on an idle Mac and holds under load. The 16 s
+that prompted the runs was not recorded with the load of the time; that the
+load caused it is an inference from these runs.
 
 ## Results on Linux and Windows
 
@@ -172,9 +237,11 @@ quoted for comparison are the same texts on Metal.
 | Crash mid-page | settled in 5.7 ms, 20 requests `Disconnected` | 3.2 ms, 20 `Disconnected` |
 | Cancelling half a page | 10 cancelled, the kept 9 answered, a request after it answered | 10 cancelled, the kept 9 answered, a request after it answered (with the six-thread engine the kept ones had still been waiting at the 120 s timeout) |
 
-The engine runs as many threads as the cores it may use. Arto's in-process code
-fixed six, tuned for one Mac; on these four-core machines that oversubscription
-made ggml's spinning workers stall each other and cost 14 times the speed (96 s
+The engine then ran as many threads as the cores it may use; it now runs one
+for each core of the fastest kind, which on these machines of one kind is the
+same count (see "Threads on the CPU" above). Arto's in-process code fixed six,
+tuned for one Mac; on these four-core machines that oversubscription made
+ggml's spinning workers stall each other and cost 14 times the speed (96 s
 against 6.7 s on Linux).
 
 ### Against wllama and lavapipe
@@ -330,8 +397,11 @@ penalty or a temperature, is the open question; translation stays greedy.
   Metal and in the Linux machine, the PowerShell one in the Windows machine, both
   without a GPU), so a run on a real GPU needs nothing but the two executables and
   the model.
-- Thread count on hybrid CPUs (performance and efficiency cores, SMT): the engine
-  counts logical cores; llama.cpp's own tools use physical ones.
+- Thread count on hybrid CPUs under Linux and Windows: the engine takes the
+  kinds of cores from the kernel's `cpu_capacity` rating or Intel's `cpu_core`
+  device, and from Windows's efficiency classes, as the code reads them; no
+  such machine ran it, and the virtual machines show one kind of core. The
+  Mac's two kinds were measured (above).
 - How the x86_64 builds fare on an x86_64 processor: the Windows one translated
   the whole page under x64 emulation, the Linux one three paragraphs under
   qemu-user, and in these measurements neither met a real one.
@@ -347,6 +417,7 @@ first run.
 | [`2026-12-30-pass2.jsonl`](../bench/results/2026-12-30-pass2.jsonl) | macOS, the second pass |
 | [`2026-12-30-translation.txt`](../bench/results/2026-12-30-translation.txt) | macOS, the page translated |
 | [`2026-12-30-macos-arm64-measure.jsonl`](../bench/results/2026-12-30-macos-arm64-measure.jsonl) | macOS with Metal, the whole page through `scripts/measure.sh` |
+| [`2026-12-30-macos-threads.jsonl`](../bench/results/2026-12-30-macos-threads.jsonl) | macOS on the CPU, eight paragraphs at each thread count, idle and beside other load; each line carries its `threads` and `load` |
 | [`2026-12-30-linux-arm64-vm.jsonl`](../bench/results/2026-12-30-linux-arm64-vm.jsonl) | Linux arm64, the first paragraphs: threads, instruction sets, lavapipe, wllama |
 | [`2026-12-30-linux-arm64-vm-translation.txt`](../bench/results/2026-12-30-linux-arm64-vm-translation.txt) | Linux arm64, their translations on the CPU |
 | [`2026-12-30-linux-arm64-vm-lavapipe-translation.txt`](../bench/results/2026-12-30-linux-arm64-vm-lavapipe-translation.txt) | Linux arm64, their translations on lavapipe |

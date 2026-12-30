@@ -41,6 +41,11 @@ Arto says so when the processor is too old.
   (`libvulkan.so.1`, `vulkan-1.dll`) starts the engine all the same, on the CPU.
 - Each text of a page is answered on its own. One the model cannot answer
   leaves the others as they are.
+- On the processor, the model computes with one thread for each core of the
+  fastest kind the system reports, so other programs and slower cores do not
+  hold it up. A processor with cores of several kinds was measured on a Mac
+  only; on Linux and Windows the kinds are read from the system and have not
+  been checked on such a machine.
 - The model is released after two minutes without a request.
 
 [docs/spec/engine.md](docs/spec/engine.md) describes all of this in full, with
