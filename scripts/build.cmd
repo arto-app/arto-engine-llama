@@ -60,6 +60,10 @@ goto build
 
 :build
 cd /d "%here%" || exit /b 1
+rem Visual Studio's own clang-cl matches its C++ library; the one LLVM puts on PATH
+rem may be a release behind and refused by the library's version check.
+if exist "%VCINSTALLDIR%Tools\Llvm\%host%\bin\clang-cl.exe" set "PATH=%VCINSTALLDIR%Tools\Llvm\%host%\bin;%PATH%"
+clang-cl --version
 cargo build --release --locked %target% --features vulkan %2 %3 %4 %5
 if errorlevel 1 exit /b 1
 powershell -NoProfile -ExecutionPolicy Bypass -File "%here%\scripts\check-floor.ps1" "%out%"
