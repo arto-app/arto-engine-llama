@@ -36,17 +36,19 @@ nix develop -c just ci
 ```
 
 `just ci` needs neither a model nor a GPU. Running a model, with the measuring
-client `bench` or on a GPU, needs a GGUF file: see "Measuring" in `README.md`.
-A release build for Linux or Windows also needs the Vulkan SDK and the CPU
-floor settings, which `scripts/build.sh` and `scripts\build.cmd` set up: see
-"Linux and Windows" in `README.md`.
+client `bench` or on a GPU, needs a GGUF file: see `docs/measurements.md`. A
+release build for Linux or Windows also needs the Vulkan SDK and the CPU floor
+settings, which `scripts/build.sh` and `scripts\build.cmd` set up: see "Linux
+and Windows" in `README.md`.
 
 ## What Arto relies on
 
 Arto reads `arto-extension.json` and the names of the files beside it, starts
-the executable, and speaks the protocol in `README.md` with it, error codes
-included. A change to any of these needs the matching change in
-[arto-app/Arto](https://github.com/arto-app/Arto).
+the executable, and speaks its engine protocol with it. The protocol is Arto's:
+its [spec](https://github.com/arto-app/Arto/blob/main/docs/spec/engines.md)
+and its `arto-engine` crate are the reference, and `docs/spec/engine.md` says
+what this engine promises within it. A change to any of these needs the
+matching change in [arto-app/Arto](https://github.com/arto-app/Arto).
 
 The engine reaches the network for nothing: a model is a path it is given.
 
@@ -97,7 +99,7 @@ Scoped Commits:
 | `cpu` | `src/cpu.rs`, `src/floor.rs`, `build.rs`, `cmake/` |
 | `bench` | `src/bin/bench.rs`, `src/client.rs`, `bench/` |
 | `xtask` | `xtask/` |
-| `docs` | `README.md` |
+| `docs` | `README.md`, `docs/concept.md`, `docs/measurements.md` |
 | `adr` | `docs/adr/` |
 | `spec` | `docs/spec/` |
 | `agents` | `AGENTS.md`, `.claude/` |
