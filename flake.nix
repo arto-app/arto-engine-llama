@@ -37,17 +37,17 @@
           overlays = [ (import rust-overlay) ];
         };
       rustFor = pkgs: pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
-      # What llama.cpp needs at build time beyond the Rust toolchain: CMake,
-      # and on Linux the Vulkan headers, the loader's import library and the
-      # shader compiler. The executable does not link the loader; it looks
-      # for it at run time (src/vulkan.rs).
+      # What llama.cpp needs at build time beyond the Rust toolchain: CMake
+      # and, on Linux, the shader compiler to run, and the Vulkan headers and
+      # the loader's library to compile against. The executable does not
+      # link the loader; it looks for it at run time (src/vulkan.rs).
+      llamaNativeBuildInputs =
+        pkgs: [ pkgs.cmake ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.shaderc ];
       llamaBuildInputs =
         pkgs:
-        [ pkgs.cmake ]
-        ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+        pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
           pkgs.vulkan-headers
           pkgs.vulkan-loader
-          pkgs.shaderc
         ];
       # The CPU floor, as scripts/build.sh sets it: see src/floor.rs.
       floorFor =
@@ -101,8 +101,9 @@
               "--locked -p arto-engine-llama --bin arto-engine-llama"
               + lib.optionalString pkgs.stdenv.hostPlatform.isLinux " --features vulkan";
             strictDeps = true;
-            nativeBuildInputs = llamaBuildInputs pkgs;
-            buildInputs = lib.optionals pkgs.stdenv.hostPlatform.isDarwin [ pkgs.libiconv ];
+            nativeBuildInputs = llamaNativeBuildInputs pkgs;
+            buildInputs =
+              llamaBuildInputs pkgs ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin [ pkgs.libiconv ];
             # The tests run in CI and with `just test`.
             doCheck = false;
           }
@@ -139,6 +140,7 @@
               pkgs.actionlint # `just workflows`
               pkgs.zizmor # `just workflows`
             ]
+            ++ llamaNativeBuildInputs pkgs
             ++ llamaBuildInputs pkgs
             ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isDarwin [ pkgs.libiconv ];
             # Nix sets DEVELOPER_DIR to its own SDK, which has no Metal
