@@ -1,0 +1,145 @@
+# Checks on every push and pull request.
+#
+# `check` runs what `just ci` runs here: formatting, clippy, the tests.
+# `translate` builds the release executables on the processors Arto's users
+# have (x86_64 Linux and Windows, arm64 Linux) with the repository's build
+# scripts, which end by comparing the CPU floor the executable reports with
+# the flags ggml-cpu was compiled with; then it checks that no Vulkan library
+# is among the dynamic dependencies, fetches the translation model, checks its
+# hash, and translates the first paragraphs of the measuring document over the
+# protocol. The runners have no GPU, so the CPU backend is what answers.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  MODEL_URL: https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF/resolve/7de4409f84a9d70e3a5e87b81e84883d49f77b58/plamo-3-translate-0.8b-Q4_0.gguf
+  MODEL_SHA256: 33deed2822f799de4d15bb03bea1ac40efa7d663d9239ee54cc7f65f5ab92917
+  # How many paragraphs of bench/lighthouse.md the smoke test translates.
+  SMOKE_TEXTS: "8"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - run: nix develop -c just ci
+
+  translate:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            name: linux-x86_64
+          - os: ubuntu-24.04-arm
+            name: linux-arm64
+          - os: windows-2025
+            name: windows-x86_64
+    name: translate (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the Rust toolchain the repository pins
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Install the Vulkan SDK (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libvulkan-dev glslc spirv-headers
+
+      - name: Install the Vulkan SDK (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'vulkan_sdk.exe'
+          Invoke-WebRequest -Uri 'https://sdk.lunarg.com/sdk/download/latest/windows/vulkan_sdk.exe' -OutFile $installer -UseBasicParsing
+          $p = Start-Process $installer -ArgumentList @('--accept-licenses', '--default-answer', '--confirm-command', 'install') -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the Vulkan SDK installer exited with $($p.ExitCode)" }
+          $sdk = Get-ChildItem C:\VulkanSDK | Sort-Object Name | Select-Object -Last 1
+          Add-Content $env:GITHUB_ENV "VULKAN_SDK=$($sdk.FullName)"
+          Add-Content $env:GITHUB_PATH (Join-Path $sdk.FullName 'Bin')
+
+      - name: Build (Linux)
+        if: runner.os == 'Linux'
+        run: sh scripts/build.sh
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        # cargo's checkout of llama.cpp exceeds 260 characters, so long paths
+        # are turned on and the caches are kept at short paths.
+        env:
+          CARGO_HOME: C:\c
+          CARGO_TARGET_DIR: C:\t
+        run: |
+          reg add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t REG_DWORD /d 1 /f
+          git config --global core.longpaths true
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set "VCVARS_DIR=%%i\VC\Auxiliary\Build"
+          call scripts\build.cmd x64
+          mkdir target\release
+          copy C:\t\release\arto-engine-llama.exe target\release\
+          copy C:\t\release\bench.exe target\release\
+
+      - name: No Vulkan library among the dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          ldd target/release/arto-engine-llama
+          if ldd target/release/arto-engine-llama | grep -i vulkan; then
+            echo "the executable links a Vulkan library" >&2
+            exit 1
+          fi
+          ls -l target/release/arto-engine-llama
+
+      - name: No Vulkan library among the dependencies (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          dumpbin /dependents target\release\arto-engine-llama.exe
+          dumpbin /dependents target\release\arto-engine-llama.exe | findstr /i "vulkan vcruntime msvcp" && exit /b 1
+          exit /b 0
+
+      - name: Restore the translation model
+        id: model
+        uses: actions/cache@v4
+        with:
+          path: models/plamo-3-translate-0.8b-Q4_0.gguf
+          key: model-plamo-3-translate-0.8b-Q4_0-${{ env.MODEL_SHA256 }}
+
+      - name: Fetch the translation model
+        if: steps.model.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          mkdir -p models
+          curl --fail --location --retry 3 --output models/plamo-3-translate-0.8b-Q4_0.gguf "$MODEL_URL"
+
+      - name: Check the model's hash
+        shell: bash
+        run: |
+          if command -v sha256sum >/dev/null; then
+            echo "$MODEL_SHA256  models/plamo-3-translate-0.8b-Q4_0.gguf" | sha256sum --check
+          else
+            echo "$MODEL_SHA256 *models/plamo-3-translate-0.8b-Q4_0.gguf" | shasum -a 256 --check
+          fi
+
+      - name: Translate the first paragraphs over the protocol
+        shell: bash
+        run: |
+          target/release/bench --mode engine --engine target/release/arto-engine-llama \
+            --model models/plamo-3-translate-0.8b-Q4_0.gguf --doc bench/lighthouse.md \
+            --runs 1 --limit "$SMOKE_TEXTS" --timeout 600 --out smoke | tee smoke/summary.jsonl
+          sh scripts/check-smoke.sh smoke "$SMOKE_TEXTS"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-${{ matrix.name }}
+          path: smoke/

@@ -133,7 +133,8 @@ package has to be present at build time even though the finished executable
 does not depend on the loader). What the builds needed
 beyond `cargo build --release --features vulkan`, all of which `scripts/build.sh`
 (Linux, macOS; `--target x86_64-unknown-linux-gnu` cross-builds from arm64
-Linux) and `scripts\build.cmd` (Windows on ARM; `x64` cross-builds) set up,
+Linux) and `scripts\build.cmd` (Windows, arm64 or x64; `x64` on Windows on
+ARM cross-builds) set up,
 ending with the floor check described below:
 
 | | Linux | Windows |
@@ -289,18 +290,30 @@ it is not a translation.
 
 ### For CI
 
-- Build matrix: Linux x86_64 and arm64, Windows x86_64 and arm64, macOS
-  arm64; the Vulkan SDK (glslc, headers) on the Linux and Windows runners.
-- Check after each build: no Vulkan library among the dynamic dependencies;
-  Windows without `vcruntime`/`msvcp`; the ggml-cpu flags equal the floor;
-  size under 64 MiB; `--version` answers.
+`.github/workflows/ci.yml` does part of this. `check` runs `just ci` in
+the Nix shell. `translate` builds on GitHub's x86_64 Linux, arm64 Linux and
+x86_64 Windows runners with the build scripts (so the floor check runs),
+refuses an executable with a Vulkan library (or `vcruntime`, `msvcp`) among
+its dependencies, fetches the translation model, checks its SHA-256, and
+translates the first paragraphs of `bench/lighthouse.md` over the protocol
+with `bench --limit`; `scripts/check-smoke.sh` then wants every text
+answered, on the CPU, in Japanese. Those runners are the only x86_64
+processors the builds have met: nobody here has one, so the x86_64
+executables had only run under emulation before. The workflow was written
+without being run (it has not been pushed); the Windows job in particular
+takes the Vulkan SDK from LunarG's installer and the compiler from the
+runner's Visual Studio through `vswhere`, both untried.
+
+Still to do:
+
+- Windows arm64 (`windows-11-arm` runners) and macOS arm64 in the matrix;
+  the former exercises `scripts\build.cmd` as it ran in the virtual
+  machine, with clang-cl taking `GGML_CPU_ARM_ARCH`.
+- Size under 64 MiB after each build.
 - Start test on a runner without a loader (Linux without `libvulkan1`,
   Windows with `vulkan-1.dll` absent) and `initialize` answers `cpu`.
-- Floor: `scripts/check-floor.sh` / `check-floor.ps1` after each build
-  (the build scripts run it), so that the floor `--version` prints and the
-  flags ggml-cpu was compiled with agree; and a dotprod build under
-  `qemu-aarch64 -cpu cortex-a53` must answer `initialize` with `-32024`, not
-  die with an illegal instruction.
+- A dotprod build under `qemu-aarch64 -cpu cortex-a53` must answer
+  `initialize` with `-32024`, not die with an illegal instruction.
 - glibc floor: the Linux executable needs the versions in the table above;
   building on the oldest supported distribution, or linking `libstdc++`
   statically (`-static-libstdc++ -static-libgcc`), keeps that from moving.
