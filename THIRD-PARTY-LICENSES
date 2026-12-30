@@ -632,7 +632,7 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 MIT License (MIT)
-Used by: arto-lsp 0.0.0, arto-types 0.0.0, llama-cpp-2 0.1.162, windows-link 0.101.0, windows-link 0.2.1, windows-sys 0.101.0, windows-sys 0.61.2
+Used by: arto-engine 0.0.0, arto-lsp 0.0.0, arto-types 0.0.0, llama-cpp-2 0.1.162, windows-link 0.101.0, windows-link 0.2.1, windows-sys 0.101.0, windows-sys 0.61.2
 --------------------------------------------------------------------------------
 
 MIT License

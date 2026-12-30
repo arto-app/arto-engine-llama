@@ -24,8 +24,9 @@ with llama.cpp, for the Built-in lens destination.
   Follow their writing order.
 - **Dependencies are current.** Before adding or bumping one, look up its
   latest release in the registry. Do not copy a version from memory or from
-  another repository. `arto-lsp` and `llama-cpp-2` are the exception: they
-  are pinned to the tag and the revision Arto pins.
+  another repository. `arto-engine`, `arto-lsp` and `llama-cpp-2` are the
+  exception: the first two are pinned to one revision of Arto, and the third
+  to the revision Arto pins.
 
 ## Quality gate
 

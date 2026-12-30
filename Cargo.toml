@@ -39,9 +39,12 @@ name = "bench"
 path = "src/bin/bench.rs"
 
 [dependencies]
-# Not on crates.io, so taken from Arto's repository at a release. The
-# framing and the envelope are the ones Arto's drivers speak.
-arto-lsp = { git = "https://github.com/arto-app/Arto", tag = "v0.51.0" }
+# Not on crates.io, so taken from Arto's repository: the protocol the engine
+# speaks, and the framing and envelope Arto's drivers speak. Both are pinned
+# to one revision of Arto so that they share one arto-lsp; a release of the
+# engine pins a revision that is on Arto's main.
+arto-engine = { git = "https://github.com/arto-app/Arto", rev = "4e9fa4920528ffa31744aa5543d075e333e4c1a8" }
+arto-lsp = { git = "https://github.com/arto-app/Arto", rev = "4e9fa4920528ffa31744aa5543d075e333e4c1a8" }
 # The latest published release (0.1.161) lacks the PLaMo 3 tokenizer, so the
 # same revision Arto pins. `common` would link llama.cpp's common library
 # (~14 MB) for a grammar API this never calls.

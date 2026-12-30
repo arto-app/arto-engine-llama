@@ -12,9 +12,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "arto-engine"
+version = "0.0.0"
+source = "git+https://github.com/arto-app/Arto?rev=4e9fa4920528ffa31744aa5543d075e333e4c1a8#4e9fa4920528ffa31744aa5543d075e333e4c1a8"
+dependencies = [
+ "arto-lsp",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "arto-engine-llama"
 version = "0.0.0"
 dependencies = [
+ "arto-engine",
  "arto-lsp",
  "indoc",
  "libc",
@@ -32,7 +46,7 @@ dependencies = [
 [[package]]
 name = "arto-lsp"
 version = "0.0.0"
-source = "git+https://github.com/arto-app/Arto?tag=v0.51.0#4644647a9ca498c213f1a58dd27f5aac26c42c87"
+source = "git+https://github.com/arto-app/Arto?rev=4e9fa4920528ffa31744aa5543d075e333e4c1a8#4e9fa4920528ffa31744aa5543d075e333e4c1a8"
 dependencies = [
  "arto-types",
  "dirs",
@@ -47,7 +61,7 @@ dependencies = [
 [[package]]
 name = "arto-types"
 version = "0.0.0"
-source = "git+https://github.com/arto-app/Arto?tag=v0.51.0#4644647a9ca498c213f1a58dd27f5aac26c42c87"
+source = "git+https://github.com/arto-app/Arto?rev=4e9fa4920528ffa31744aa5543d075e333e4c1a8#4e9fa4920528ffa31744aa5543d075e333e4c1a8"
 dependencies = [
  "percent-encoding",
  "serde",
