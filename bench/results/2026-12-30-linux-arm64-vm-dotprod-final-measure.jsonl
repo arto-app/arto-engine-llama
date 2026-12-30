@@ -1,0 +1,8 @@
+{"capabilities":{"chat":true,"concurrency":16,"modelFile":"required","progress":true,"translate":true},"devices":[{"backend":"CPU","description":"CPU","memoryTotal":8320028672,"name":"CPU"}],"engine":{"backend":"cpu","name":"arto-engine-llama","version":"0.0.0"},"mode":"engine","progressNotifications":21,"startedMs":9.771681000000001}
+{"coldMs":713.3560799999999,"failed":0,"firstMs":557.3174720000001,"mode":"engine","run":1,"texts":301,"totalMs":23085.309273}
+{"coldMs":null,"failed":0,"firstMs":514.004941,"mode":"engine","run":2,"texts":301,"totalMs":23879.685743}
+{"coldMs":null,"failed":0,"firstMs":507.61091999999996,"mode":"engine","run":3,"texts":301,"totalMs":24223.268427}
+{"failed":0,"mode":"engine","run":"all-in-one","texts":301,"totalMs":26020.660297}
+{"clientPeakRssBytes":13324288,"mode":"engine","peakRssBytes":1179348992}
+{"afterCrash":"the engine is no longer running","answered":0,"disconnected":301,"failed":301,"mode":"crash","settledMs":6.669433,"texts":301}
+{"afterCancel":{"Ok":"answered"},"cancelled":150,"cancelledAtMs":562.1055379999999,"keptAnswered":150,"keptAsked":150,"mode":"cancel","texts":301,"totalMs":12648.605387}

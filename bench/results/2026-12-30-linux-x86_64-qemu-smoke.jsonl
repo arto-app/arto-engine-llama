@@ -1,0 +1,4 @@
+{"capabilities":{"chat":true,"concurrency":16,"modelFile":"required","progress":true,"translate":true},"devices":[{"backend":"CPU","description":"CPU","memoryTotal":8320028672,"name":"CPU"}],"engine":{"backend":"cpu","name":"arto-engine-llama","version":"0.0.0"},"mode":"engine","progressNotifications":21,"startedMs":265.983717}
+{"coldMs":18329.88923,"failed":0,"firstMs":69159.587121,"mode":"engine","run":1,"texts":3,"totalMs":78550.39064499999}
+{"failed":0,"mode":"engine","run":"all-in-one","texts":3,"totalMs":78516.984389}
+{"clientPeakRssBytes":27590656,"mode":"engine","peakRssBytes":1185128448}
