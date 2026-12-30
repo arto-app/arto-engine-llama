@@ -35,6 +35,9 @@ pub const BACKEND_UNAVAILABLE: i64 = -32021;
 pub const INVALID_OUTPUT: i64 = -32022;
 /// Inference itself failed.
 pub const INFERENCE_FAILED: i64 = -32023;
+/// This processor lacks instructions the CPU backend was compiled for; the
+/// backend would die with an illegal instruction, so it is never started.
+pub const CPU_UNSUPPORTED: i64 = -32024;
 /// LSP's own: the request was cancelled before it was answered.
 pub const REQUEST_CANCELLED: i64 = -32800;
 

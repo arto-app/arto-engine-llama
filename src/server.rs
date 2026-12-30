@@ -3,6 +3,7 @@
 //! Requests are answered as they finish, not in the order they came: a page
 //! keeps many in flight, and the scheduler ends them when it ends them.
 
+use crate::cpu;
 use crate::inference::{self, Error, Task};
 use crate::protocol::*;
 use arto_lsp::{
@@ -176,6 +177,18 @@ pub fn serve(mut reader: impl BufRead, writer: impl Write + Send + 'static) -> s
                                     params.protocol_version
                                 ),
                             ));
+                        }
+                        let missing = cpu::missing();
+                        if !missing.is_empty() {
+                            return Err(ResponseError {
+                                code: CPU_UNSUPPORTED,
+                                message: format!(
+                                    "this processor lacks {}; the CPU backend was compiled for {}",
+                                    missing.join(", "),
+                                    cpu::FLOOR
+                                ),
+                                data: None,
+                            });
                         }
                         serde_json::to_value(describe()).map_err(|error| {
                             ResponseError::new(ErrorCode::InternalError, error.to_string())

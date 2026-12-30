@@ -5,8 +5,12 @@
 //!   time.
 //! - [`server`]: the engine's side of the session.
 //! - [`client`]: Arto's side, which the measuring client uses.
+//! - [`floor`] and [`cpu`]: the instruction set the CPU backend was compiled
+//!   for, and whether this processor has it.
 
 pub mod client;
+pub mod cpu;
+pub mod floor;
 pub mod inference;
 pub mod protocol;
 pub mod server;

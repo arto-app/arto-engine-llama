@@ -56,6 +56,7 @@ what it offers, and again at the start of every session.
 | `-32021` | No device can run the model | `HostUnavailable` |
 | `-32022` | The model produced no usable answer | `InvalidOutput` |
 | `-32023` | Inference itself failed; the message says why | `Runtime` |
+| `-32024` | This processor lacks instructions the CPU backend was compiled for; the message names them. Answered to `initialize`, before any backend code runs | `HostUnavailable` |
 | `-32800` | The request was cancelled | none: the caller gave up already |
 | the process is gone, or a request times out | | `HostUnavailable`, `Runtime("timed out")`, as today |
 
@@ -133,8 +134,8 @@ floor chosen:
 
 - x86_64: x86-64-v3 (SSE4.2, AVX, AVX2, BMI2, FMA, F16C), the same set ggml
   picks for a non-native host build. Every x86 CPU since 2013 (Haswell,
-  Excavator) has it; a machine without AVX2 gets an illegal-instruction
-  crash, so a release should say so and a CI step should check the flags
+  Excavator) has it; a machine without AVX2 is refused by `initialize`
+  (below) instead of crashing, and a CI step should check the flags
   (`flags.make` / `build.ninja`) rather than trust defaults.
 - arm64: what was built here is armv8-a with NEON, which the sys crate pins
   for Linux (`GGML_CPU_ARM_ARCH=armv8-a`, not overridable there) and clang-cl
@@ -144,12 +145,29 @@ floor chosen:
   texts in 1.7 s instead of 6.7 s on four cores and in 5.6 s instead of 24.4 s
   on one, with identical translations. `+i8mm` adds nothing for Q4_0. The
   floor to ship is therefore `armv8.2-a+dotprod`, which every Arm core since
-  Cortex-A75 (2017), every Apple core and every Snapdragon has; it needs the
-  sys crate to honour `GGML_CPU_ARM_ARCH` from the environment on Linux as its
-  Android branch does (a one-line change, worth proposing upstream, or a
-  patched dependency until then), and the Windows build to pass the same
-  `-march`. The price is memory: the dot-product kernels repack the weights,
-  and the peak went from 853 MB to 1.12 GB.
+  Cortex-A75 (2017), every Apple core and every Snapdragon has; what lacks it
+  is the Cortex-A53/A55/A72 generation, up to the Raspberry Pi 4. The price
+  is memory: the dot-product kernels repack the weights, and the peak went
+  from 853 MB to 1.12 GB.
+
+Ways to ship that floor, compared; none waits for upstream, and the last
+row is what makes any of them safe:
+
+| Way | What it takes | Verdict |
+| --- | --- | --- |
+| Run-time dispatch inside ggml (`GGML_CPU_ALL_VARIANTS`) | shared libraries beside the executable (`GGML_BACKEND_DL`); in a static build ggml's detection is compile-time (`ggml_cpu_has_dotprod` returns a constant, and the kernels are chosen by `#if`) | not for a single executable |
+| Two engines in one file, the right one extracted and started | about twice the size, and a file written at run time | no |
+| `GGML_CPU_ARM_ARCH` through the sys crate | the crate forwards every `GGML_*` variable to CMake, then on Linux arm64 pins `armv8-a` over it (`llama-cpp-sys-2/build.rs`, the `GGML_NATIVE` block); its Android branch already reads the variable, so the fix is those three lines, carried as a `[patch]` on a fork until upstream takes them. Windows (clang-cl) and macOS honour the variable today | recommended: the floor is in `Cargo.toml` and the build command, where a reader looks |
+| A `-march` appended after ggml's | a compiler wrapper in `CC`/`CXX` that adds `-march=armv8.2-a+dotprod` after every argument (the last `-march` wins), or `CMAKE_C_COMPILE_OBJECT` in a toolchain file | works without touching the dependency, but the floor then lives only in CI configuration |
+| Refuse a processor below the floor | `build.rs` reads the same `GGML_*` variables (`src/floor.rs`) and bakes the floor in; `initialize` answers `-32024` naming the missing features before any backend code runs (`src/cpu.rs`); `--version` prints the floor | done; Arto can tell the user and keep its built-in engine |
+
+The refusal is checked on the Mac with a floor it lacks (`armv8.2-a+sve`):
+`initialize` answered `-32024` in 6.5 ms, and the default build answers as
+before. Not checked: that a processor without dotprod is refused rather
+than killed, which needs one (`qemu-aarch64 -cpu cortex-a53` on a dotprod
+build; see the CI list). The check also covers what the base version
+implies: `armv8.1-a` and later let the compiler emit LSE atomics anywhere in
+the backend, so `lse` is required with them.
 
 The engine runs as many threads as the cores it may use
 (`available_parallelism`). Arto's in-process code fixed six, tuned for one
@@ -231,6 +249,10 @@ it is not a translation.
   size under 64 MiB; `--version` answers.
 - Start test on a runner without a loader (Linux without `libvulkan1`,
   Windows with `vulkan-1.dll` absent) and `initialize` answers `cpu`.
+- Floor: `--version` prints the floor the build baked in, to compare with
+  the ggml flags; and a dotprod build under `qemu-aarch64 -cpu cortex-a53`
+  must answer `initialize` with `-32024`, not die with an illegal
+  instruction.
 - glibc floor: the Linux executable needs the versions in the table above;
   building on the oldest supported distribution, or linking `libstdc++`
   statically (`-static-libstdc++ -static-libgcc`), keeps that from moving.

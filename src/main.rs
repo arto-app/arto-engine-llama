@@ -13,7 +13,12 @@ fn main() {
             return;
         }
         Some("--version" | "-V") => {
-            println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
+            println!(
+                "{} {} (cpu floor {})",
+                env!("CARGO_PKG_NAME"),
+                env!("CARGO_PKG_VERSION"),
+                arto_engine_llama::cpu::FLOOR
+            );
             return;
         }
         _ => {}
