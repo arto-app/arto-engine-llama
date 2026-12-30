@@ -1,0 +1,197 @@
+//! What Arto and the engine say to each other.
+//!
+//! JSON-RPC 2.0 in LSP's framing, as Arto's drivers speak it: Arto writes to
+//! the engine's standard input and reads its standard output. `initialize`
+//! comes first; after it, Arto asks [`TRANSLATE`] and [`CHAT`] for as many
+//! texts at a time as it likes, cancels one with [`CANCEL`], and ends the
+//! session with [`EXIT`] or by closing the input. The engine tells Arto how
+//! far a model has loaded with [`PROGRESS`].
+
+use serde::{Deserialize, Serialize};
+
+/// The version of the protocol this crate speaks, sent in `initialize`.
+pub const PROTOCOL_VERSION: u32 = 1;
+
+/// The first request: which protocol, answered with what the engine is and
+/// can do.
+pub const INITIALIZE: &str = "initialize";
+/// Translate texts with a translation model.
+pub const TRANSLATE: &str = "engine/translate";
+/// Answer texts with a chat model and its own chat template.
+pub const CHAT: &str = "engine/chat";
+/// From the engine: how far the model a request needs has loaded.
+pub const PROGRESS: &str = "engine/progress";
+/// From Arto: give up on a request. LSP's own, so a client that speaks LSP
+/// has it already.
+pub const CANCEL: &str = "$/cancelRequest";
+/// From Arto: the session is over and the engine should exit.
+pub const EXIT: &str = "exit";
+
+/// The model file cannot be read, or is not a model this engine loads.
+pub const MODEL_UNAVAILABLE: i64 = -32020;
+/// The engine's backend is not available: no GPU this build can use.
+pub const BACKEND_UNAVAILABLE: i64 = -32021;
+/// The model produced no usable answer for a text.
+pub const INVALID_OUTPUT: i64 = -32022;
+/// Inference itself failed.
+pub const INFERENCE_FAILED: i64 = -32023;
+/// LSP's own: the request was cancelled before it was answered.
+pub const REQUEST_CANCELLED: i64 = -32800;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InitializeParams {
+    pub protocol_version: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InitializeResult {
+    pub engine: EngineInfo,
+    pub capabilities: Capabilities,
+    /// The devices inference can run on, the one it will use first.
+    #[serde(default)]
+    pub devices: Vec<Device>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineInfo {
+    pub name: String,
+    pub version: String,
+    /// What runs the model: `metal`, `vulkan`, `cpu`.
+    pub backend: String,
+}
+
+/// What the engine answers. Arto asks only for what is offered.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Capabilities {
+    /// [`TRANSLATE`]
+    pub translate: bool,
+    /// [`CHAT`]
+    pub chat: bool,
+    /// How many texts the engine works on at once. Arto gains nothing by
+    /// keeping more than this in flight, and the text the reader is looking
+    /// at would wait behind them.
+    pub concurrency: u32,
+    /// Whether [`PROGRESS`] is sent while a model loads.
+    pub progress: bool,
+}
+
+impl Default for Capabilities {
+    fn default() -> Self {
+        Self {
+            translate: false,
+            chat: false,
+            concurrency: 1,
+            progress: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Device {
+    pub name: String,
+    pub description: String,
+    pub backend: String,
+    pub memory_total: u64,
+}
+
+/// A language the translator reads or writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    En,
+    Ja,
+}
+
+/// Where a text's language comes from when the destination is fixed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    Auto,
+    En,
+    Ja,
+}
+
+/// Which way to translate, spelled as Arto's `translation.direction` is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Direction {
+    /// `"ja-en"`: Japanese to English or English to Japanese, whichever the
+    /// text calls for.
+    Switch(Switch),
+    Fixed {
+        from: Source,
+        to: Language,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Switch {
+    #[serde(rename = "ja-en")]
+    JapaneseEnglish,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranslateParams {
+    /// The absolute path of the model. Arto downloaded and checked it; the
+    /// engine never reaches the network for one.
+    pub model: String,
+    pub direction: Direction,
+    pub texts: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatParams {
+    pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<String>,
+    /// The context the model is loaded with, in tokens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_length: Option<u32>,
+    pub texts: Vec<String>,
+}
+
+/// The answers, one for each text and in the same order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TextsResult {
+    pub texts: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProgressParams {
+    pub model: String,
+    /// How much of the model has loaded, 0 to 1.
+    pub loaded: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CancelParams {
+    pub id: arto_lsp::RequestId,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_direction_is_spelled_as_arto_spells_it() {
+        let switch: Direction = serde_json::from_str("\"ja-en\"").unwrap();
+        assert_eq!(switch, Direction::Switch(Switch::JapaneseEnglish));
+        let fixed: Direction = serde_json::from_str(r#"{"from":"auto","to":"ja"}"#).unwrap();
+        assert_eq!(
+            fixed,
+            Direction::Fixed {
+                from: Source::Auto,
+                to: Language::Ja
+            }
+        );
+        assert_eq!(serde_json::to_string(&switch).unwrap(), "\"ja-en\"");
+    }
+}
