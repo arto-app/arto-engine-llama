@@ -37,8 +37,10 @@ env:
   MODEL_FILE: models/qwen2.5-0.5b-instruct-q4_k_m.gguf
   # How many paragraphs of bench/lighthouse.md the smoke test answers.
   SMOKE_TEXTS: "8"
-  # The glibc of Arto's own Linux build, which the executable may not exceed.
+  # The glibc and libstdc++ of Ubuntu 24.04, which Arto's own Linux build is
+  # made on; the executable may ask no more of either.
   GLIBC_MAX: "2.39"
+  GLIBCXX_MAX: "3.4.33"
   # Over 128 MiB cannot be an extension at all; over this is worth a look.
   SIZE_MAX_MIB: "64"
 
@@ -88,9 +90,12 @@ jobs:
             echo "the executable links a Vulkan library" >&2
             exit 1
           fi
-          glibc=$(objdump -T "$executable" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1)
+          glibc=$(objdump -T "$executable" | grep -o 'GLIBC_[0-9.]*' | cut -d_ -f2 | sort -V | tail -1)
           echo "needs glibc $glibc"
           [ "$(printf '%s\n' "$glibc" "$GLIBC_MAX" | sort -V | tail -1)" = "$GLIBC_MAX" ]
+          glibcxx=$(objdump -T "$executable" | grep -o 'GLIBCXX_[0-9.]*' | cut -d_ -f2 | sort -V | tail -1)
+          echo "needs libstdc++ GLIBCXX_$glibcxx"
+          [ "$(printf '%s\n' "$glibcxx" "$GLIBCXX_MAX" | sort -V | tail -1)" = "$GLIBCXX_MAX" ]
           size=$(stat -c %s "$executable")
           echo "size $size bytes"
           [ "$size" -lt $((SIZE_MAX_MIB * 1024 * 1024)) ]

@@ -11,7 +11,9 @@ measured. The raw output is in `bench/results/`.
 | Chat | [Qwen2.5-0.5B-Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf) | `74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db` |
 
 PLaMo's community license restricts use beyond personal and academic purposes.
-Qwen2.5-0.5B-Instruct is under Apache-2.0.
+Qwen2.5-0.5B-Instruct is under Apache-2.0. CI runs only the chat model, so a
+release's executables have never translated with PLaMo on the runners; the
+translation results below come from the runs described here, by hand.
 
 ## How to measure
 
