@@ -10,3 +10,5 @@ pub mod client;
 pub mod inference;
 pub mod protocol;
 pub mod server;
+#[cfg(all(feature = "vulkan", any(target_os = "linux", target_os = "windows")))]
+pub mod vulkan;

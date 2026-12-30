@@ -41,10 +41,14 @@ tracing-subscriber = { version = "0.3.24", features = ["env-filter", "fmt"] }
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 llama-cpp-2 = { git = "https://github.com/utilityai/llama-cpp-rs", rev = "afb9b5656b178bb8ae2feb836ef4f5729d91be59", default-features = false, features = ["metal"] }
 
+[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
+# Finds the Vulkan loader at run time: see src/vulkan.rs.
+libloading = { version = "0.9.1", optional = true }
+
 [features]
 default = []
 # Vulkan on Linux and Windows; needs the Vulkan SDK to build.
-vulkan = ["llama-cpp-2/vulkan"]
+vulkan = ["llama-cpp-2/vulkan", "dep:libloading"]
 
 [dev-dependencies]
 indoc = "2.0.9"
