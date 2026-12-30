@@ -45,6 +45,21 @@ pub const REQUEST_CANCELLED: i64 = -32800;
 #[serde(rename_all = "camelCase")]
 pub struct InitializeParams {
     pub protocol_version: u32,
+    /// Which device may run the model. Arto asks for the CPU after an
+    /// engine on the GPU went down.
+    #[serde(default)]
+    pub device: DeviceChoice,
+}
+
+/// Which device inference may run on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DeviceChoice {
+    /// The first GPU, and the CPU when there is none or the GPU fails.
+    #[default]
+    Auto,
+    /// The CPU only; no GPU code runs.
+    Cpu,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -237,6 +252,19 @@ mod tests {
             }
         );
         assert_eq!(serde_json::to_string(&switch).unwrap(), "\"ja-en\"");
+    }
+
+    #[test]
+    fn initialize_chooses_the_gpu_unless_told_otherwise() {
+        let params: InitializeParams = serde_json::from_str(r#"{"protocolVersion":1}"#).unwrap();
+        assert_eq!(params.device, DeviceChoice::Auto);
+        let params: InitializeParams =
+            serde_json::from_str(r#"{"protocolVersion":1,"device":"cpu"}"#).unwrap();
+        assert_eq!(params.device, DeviceChoice::Cpu);
+        assert_eq!(
+            serde_json::to_string(&params).unwrap(),
+            r#"{"protocolVersion":1,"device":"cpu"}"#
+        );
     }
 
     #[test]

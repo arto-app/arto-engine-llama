@@ -12,8 +12,10 @@ use llama_cpp_2::model::{LlamaChatMessage, LlamaModel, params::LlamaModelParams}
 use llama_cpp_2::sampling::LlamaSampler;
 use llama_cpp_2::token::LlamaToken;
 use llama_cpp_2::vocab::LlamaVocab;
+use std::collections::VecDeque;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, OnceLock};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
@@ -111,25 +113,57 @@ static SENDER: LazyLock<mpsc::Sender<Request>> = LazyLock::new(|| {
     sender
 });
 
+/// Whether the GPU is out of bounds: Arto asked for the CPU, or the GPU
+/// failed once in this process. Never cleared: a driver that failed once
+/// is not trusted again until Arto starts a new engine.
+static CPU_ONLY: AtomicBool = AtomicBool::new(false);
+
+/// Keep inference off the GPU from now on.
+pub fn restrict_to_cpu() {
+    CPU_ONLY.store(true, Ordering::Relaxed);
+}
+
+/// Whether inference is kept off the GPU.
+pub fn cpu_only() -> bool {
+    CPU_ONLY.load(Ordering::Relaxed)
+}
+
+fn is_gpu(device: &llama_cpp_2::LlamaBackendDevice) -> bool {
+    matches!(
+        device.device_type,
+        llama_cpp_2::LlamaBackendDeviceType::Gpu
+            | llama_cpp_2::LlamaBackendDeviceType::IntegratedGpu
+    )
+}
+
 /// The device inference runs on: the first GPU, or the CPU when there is
-/// none. `None` before the backend has been initialized.
+/// none or the GPU is out of bounds. `None` before the backend has been
+/// initialized.
 pub fn device() -> Option<llama_cpp_2::LlamaBackendDevice> {
     let devices = llama_cpp_2::list_llama_ggml_backend_devices();
-    devices
-        .iter()
-        .find(|device| {
-            matches!(
-                device.device_type,
-                llama_cpp_2::LlamaBackendDeviceType::Gpu
-                    | llama_cpp_2::LlamaBackendDeviceType::IntegratedGpu
-            )
-        })
-        .or_else(|| {
-            devices
-                .iter()
-                .find(|device| device.device_type == llama_cpp_2::LlamaBackendDeviceType::Cpu)
-        })
-        .cloned()
+    let gpu = if cpu_only() {
+        None
+    } else {
+        devices.iter().find(|device| is_gpu(device))
+    };
+    gpu.or_else(|| {
+        devices
+            .iter()
+            .find(|device| device.device_type == llama_cpp_2::LlamaBackendDeviceType::Cpu)
+    })
+    .cloned()
+}
+
+/// Note that the GPU failed, so that the CPU answers from now on. Returns
+/// whether that changes anything: on the CPU already, there is nowhere to
+/// go.
+fn give_up_on_gpu(on_gpu: bool, error: &Error) -> bool {
+    if !on_gpu || cpu_only() {
+        return false;
+    }
+    tracing::warn!(%error, "the GPU failed; the CPU answers from now on");
+    restrict_to_cpu();
+    true
 }
 
 /// Each text's answer, or why it has none, in the order of the texts.
@@ -174,9 +208,12 @@ fn worker(mut receiver: mpsc::Receiver<Request>) {
         }
     };
     runtime.block_on(async {
-        let mut pending = None;
+        // Requests to answer before reading the channel again: those a
+        // failed GPU handed back, then the one that asked for other
+        // resources.
+        let mut pending = VecDeque::new();
         loop {
-            let Some(request) = (match pending.take() {
+            let Some(request) = (match pending.pop_front() {
                 Some(request) => Some(request),
                 None => receiver.recv().await,
             }) else {
@@ -185,19 +222,22 @@ fn worker(mut receiver: mpsc::Receiver<Request>) {
             if request.reply.is_closed() {
                 continue;
             }
-            let resources = load(&request.model);
-            let (backend, model) = match resources {
+            let (backend, model, on_gpu) = match load(&request.model) {
                 Ok(resources) => resources,
                 Err(error) => {
                     let _ = request.reply.send(Err(error));
                     continue;
                 }
             };
-            let engine = Llama::new(&model, &backend, &request.task);
-            match engine {
+            match Llama::new(&model, &backend, &request.task) {
                 Ok(engine) => {
-                    pending = serve(&mut receiver, engine, request, IDLE).await;
+                    let served = serve(&mut receiver, engine, request, IDLE, on_gpu).await;
+                    pending.extend(served.retry);
+                    pending.extend(served.next);
                 }
+                // The context did not fit the GPU, or the driver refused
+                // it: the same request is tried again on the CPU.
+                Err(error) if give_up_on_gpu(on_gpu, &error) => pending.push_front(request),
                 Err(error) => {
                     let _ = request.reply.send(Err(error));
                 }
@@ -206,10 +246,28 @@ fn worker(mut receiver: mpsc::Receiver<Request>) {
     });
 }
 
-fn load(path: &Path) -> Result<(LlamaBackend, LlamaModel), Error> {
+/// Load the model on the device of the moment; when that is a GPU and the
+/// load fails, on the CPU instead. The flag says whether a GPU holds it.
+fn load(path: &Path) -> Result<(LlamaBackend, LlamaModel, bool), Error> {
     let backend = LlamaBackend::init().map_err(runtime_error)?;
-    let device = device().ok_or(Error::BackendUnavailable)?;
-    let on_gpu = device.device_type != llama_cpp_2::LlamaBackendDeviceType::Cpu;
+    let chosen = device().ok_or(Error::BackendUnavailable)?;
+    match load_on(&backend, path, &chosen) {
+        Ok(model) => Ok((backend, model, is_gpu(&chosen))),
+        Err(error) if give_up_on_gpu(is_gpu(&chosen), &error) => {
+            let cpu = device().ok_or(Error::BackendUnavailable)?;
+            let model = load_on(&backend, path, &cpu)?;
+            Ok((backend, model, false))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn load_on(
+    backend: &LlamaBackend,
+    path: &Path,
+    device: &llama_cpp_2::LlamaBackendDevice,
+) -> Result<LlamaModel, Error> {
+    let on_gpu = is_gpu(device);
     let reported = path.to_path_buf();
     let params = LlamaModelParams::default()
         .with_n_gpu_layers(if on_gpu { 99999 } else { 0 })
@@ -219,17 +277,15 @@ fn load(path: &Path) -> Result<(LlamaBackend, LlamaModel), Error> {
             }
             true
         });
-    let params = if on_gpu {
-        params
-            .with_devices(&[device.index])
-            .map_err(runtime_error)?
-    } else {
-        params
-    };
-    let model = LlamaModel::load_from_file(&backend, path, &params)
+    // On the CPU the list is empty rather than left unset: llama.cpp takes an
+    // unset list as "every GPU" and hands batched matrix products to a GPU
+    // the weights do not even live on, so a broken GPU would still be used.
+    let devices: &[usize] = if on_gpu { &[device.index] } else { &[] };
+    let params = params.with_devices(devices).map_err(runtime_error)?;
+    let model = LlamaModel::load_from_file(backend, path, &params)
         .map_err(|error| Error::ModelUnavailable(error.to_string()))?;
     tracing::info!(device = %device.description, backend = %device.backend, "loaded the model");
-    Ok((backend, model))
+    Ok(model)
 }
 
 fn context<'a>(
@@ -418,11 +474,34 @@ impl<E: Inference> Schedule<E> {
             self.finish(*id, Err(Error::Runtime(error.to_string())));
         }
     }
+
+    /// Take every request back, whole, for another engine to answer.
+    fn hand_back(&mut self) -> Vec<Request> {
+        let mut requests = Vec::new();
+        while let Some((id, _)) = self.active.first() {
+            if let Some(active) = self.take(*id) {
+                requests.push(active.request);
+            }
+        }
+        requests
+    }
+}
+
+/// What `serve` leaves behind: requests a failed engine handed back, to be
+/// answered again on another device, and the first request for other
+/// resources.
+#[derive(Default)]
+struct Served {
+    retry: Vec<Request>,
+    next: Option<Request>,
 }
 
 /// Answer `request` and those that come after it for as long as they share
 /// its `key`, taking new ones in while earlier ones are still generated.
 /// Returns the first request for other resources, once the rest are done.
+/// When the engine itself fails and `on_gpu` says another device could
+/// take over, the requests it was answering are handed back instead of
+/// failed.
 ///
 /// Keeping the context in this scope avoids self-referential model/context
 /// storage, while retaining both until the queue has been idle for `idle`.
@@ -431,7 +510,8 @@ async fn serve(
     engine: impl Inference,
     request: Request,
     idle: Duration,
-) -> Option<Request> {
+    on_gpu: bool,
+) -> Served {
     let key = request.key.clone();
     let mut schedule = Schedule::new(engine);
     let mut other = None;
@@ -452,20 +532,33 @@ async fn serve(
         }
         if !schedule.active.is_empty() {
             if let Err(error) = schedule.step() {
-                schedule.fail_all(&error);
-                return other;
+                let retry = if give_up_on_gpu(on_gpu, &error) {
+                    schedule.hand_back()
+                } else {
+                    schedule.fail_all(&error);
+                    Vec::new()
+                };
+                return Served { retry, next: other };
             }
             continue;
         }
         if other.is_some() {
-            return other;
+            return Served {
+                retry: Vec::new(),
+                next: other,
+            };
         }
         match tokio::time::timeout(idle, receiver.recv()).await {
             Ok(Some(next)) if next.key == key => schedule.accept(next),
-            Ok(Some(next)) => return Some(next),
+            Ok(Some(next)) => {
+                return Served {
+                    retry: Vec::new(),
+                    next: Some(next),
+                };
+            }
             _ => {
                 tracing::info!("released the model after idling");
-                return None;
+                return Served::default();
             }
         }
     }
@@ -798,7 +891,7 @@ mod tests {
             sender.try_send(request).ok().unwrap();
         }
         drop(sender);
-        serve(&mut receiver, fake, first, IDLE).await
+        serve(&mut receiver, fake, first, IDLE, false).await.next
     }
 
     #[tokio::test]
@@ -858,6 +951,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_broken_gpu_hands_its_requests_back_and_the_cpu_is_kept_to() {
+        let (mut fake, seen) = Fake::new(2);
+        fake.broken = true;
+        let (first, first_answers) = request("m", &["one"]);
+        let (second, second_answers) = request("m", &["two"]);
+        let (other, _other_answers) = request("another", &["elsewhere"]);
+        let (sender, mut receiver) = mpsc::channel(32);
+        sender.try_send(second).unwrap();
+        sender.try_send(other).unwrap();
+        drop(sender);
+
+        let served = serve(&mut receiver, fake, first, IDLE, true).await;
+
+        let handed_back: Vec<Vec<String>> = served
+            .retry
+            .iter()
+            .map(|request| request.texts.clone())
+            .collect();
+        assert_eq!(handed_back, [["one"], ["two"]]);
+        // The request for another model was never taken out of the line.
+        assert!(served.next.is_none());
+        assert_eq!(receiver.try_recv().unwrap().texts, ["elsewhere"]);
+        assert!(cpu_only(), "the GPU is not tried again");
+        assert!(!first_answers.is_terminated() && !second_answers.is_terminated());
+        assert_eq!(seen.lock().unwrap().dropped, 1);
+        // On the CPU there is nowhere else to go: the next failure is final.
+        let (mut fake, _) = Fake::new(1);
+        fake.broken = true;
+        let (last, last_answers) = request("m", &["three"]);
+        let (sender, mut receiver) = mpsc::channel(1);
+        drop(sender);
+        let served = serve(&mut receiver, fake, last, IDLE, true).await;
+        assert!(served.retry.is_empty());
+        assert!(last_answers.await.unwrap().is_err());
+    }
+
+    #[tokio::test]
     async fn a_request_for_another_model_waits_for_those_being_answered() {
         let (fake, seen) = Fake::new(2);
         let (first, answers) = request("m", &["abcdefgh"]);
@@ -899,7 +1029,7 @@ mod tests {
         let (fake, seen) = Fake::new(1);
 
         let task = tokio::spawn(async move {
-            serve(&mut receiver, fake, first, IDLE).await;
+            serve(&mut receiver, fake, first, IDLE, false).await;
         });
 
         assert_eq!(texts(first_answers.await.unwrap().unwrap()), ["FIRST"]);

@@ -26,7 +26,7 @@ order they finish.
 
 | Message | From | What it carries |
 | --- | --- | --- |
-| `initialize` (request) | Arto | `{"protocolVersion": 1}`. Answered with the engine's `name`, `version` and `backend` (`metal`, `vulkan`, `cpu`), its `capabilities` (below) and the `devices` it found, each with ggml's own backend name (`MTL`, `Vulkan`, `CPU`), description and memory |
+| `initialize` (request) | Arto | `{"protocolVersion": 1, "device": "auto" \| "cpu"}`; `device` may be left out and is `auto`. Answered with the engine's `name`, `version` and `backend` (`metal`, `vulkan`, `cpu`: the device it will load the model on), its `capabilities` (below) and the `devices` it found, each with ggml's own backend name (`MTL`, `Vulkan`, `CPU`), description and memory |
 | `engine/translate` (request) | Arto | `model`: the absolute path of a GGUF file Arto has downloaded and checked, left out when the engine needs none; `direction`: `"ja-en"` or `{"from": "auto" \| "en" \| "ja", "to": "en" \| "ja"}`, as `translation.direction` in `config.json`; `texts`. Answered with `texts`, one answer for each in the same order |
 | `engine/chat` (request) | Arto | `model`, as above; `system` and `contextLength`, optional; `texts`. Answered with `texts`, one entry for each in the same order, through the model's own chat template: `{"text": …}`, or `{"error": {"code", "message"}}` when that text alone failed (ran out of tokens, `-32022`). The request as a whole fails only for what no text can answer: a missing model, a cancellation, the engine being replaced |
 | `engine/progress` (notification) | engine | `model` and `loaded`, 0 to 1, while a model loads: at the start, every two percent, and at the end |
@@ -48,12 +48,29 @@ It never writes a file.
 Arto calls `initialize` once right after installing an extension, to learn
 what it offers, and again at the start of every session.
 
+#### Devices
+
+`"device": "auto"` loads the model on the first GPU and on the CPU when
+there is none. When the GPU fails after that, the engine moves to the CPU
+by itself: a model the driver cannot load, a context it cannot allocate, or
+a request that fails while decoding is tried again on the CPU, and the
+requests that were in flight are answered from there rather than failed.
+The GPU is not tried again in that process; `backend` in the next
+`initialize` of a new engine says what it chose.
+
+A driver can also take the whole process down (ggml aborts on a Vulkan
+error it does not expect, and a device lost mid-decode is one). Arto then
+sees the process gone, as it does for any crash, and starts the engine
+again with `"device": "cpu"`: the model is loaded on the CPU and no GPU
+code runs for the model. The `devices` list in the answer still names the
+GPU, since ggml enumerates devices on its own before the choice is read.
+
 ### Errors
 
 | Code | Meaning | Arto's `builtin::Error` |
 | --- | --- | --- |
 | `-32020` | The model file cannot be read or loaded | `Runtime` (or `NotDownloaded`, if Arto handed over a path it had not checked) |
-| `-32021` | No device can run the model | `HostUnavailable` |
+| `-32021` | No device can run the model: not even the CPU backend registered | `HostUnavailable` |
 | `-32022` | The model produced no usable answer | `InvalidOutput` |
 | `-32023` | Inference itself failed; the message says why | `Runtime` |
 | `-32024` | This processor lacks instructions the CPU backend was compiled for; the message names them. Answered to `initialize`, before any backend code runs | `HostUnavailable` |

@@ -7,7 +7,7 @@
 
 use arto_engine_llama::client::{ClientError, Engine};
 use arto_engine_llama::inference::{self, TRANSLATIONS_IN_FLIGHT, Task};
-use arto_engine_llama::protocol::{Direction, Switch};
+use arto_engine_llama::protocol::{DeviceChoice, Direction, Switch};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -22,6 +22,7 @@ struct Options {
     runs: usize,
     out: PathBuf,
     timeout: Duration,
+    device: DeviceChoice,
 }
 
 fn options() -> Options {
@@ -33,6 +34,7 @@ fn options() -> Options {
         runs: 3,
         out: PathBuf::from("bench-out"),
         timeout: Duration::from_secs(120),
+        device: DeviceChoice::Auto,
     };
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
@@ -46,6 +48,13 @@ fn options() -> Options {
             "--out" => options.out = PathBuf::from(value),
             "--timeout" => {
                 options.timeout = Duration::from_secs(value.parse().expect("a number of seconds"))
+            }
+            "--device" => {
+                options.device = match value.as_str() {
+                    "auto" => DeviceChoice::Auto,
+                    "cpu" => DeviceChoice::Cpu,
+                    other => panic!("unknown device {other}; auto or cpu"),
+                }
             }
             other => panic!("unknown option {other}"),
         }
@@ -257,7 +266,7 @@ async fn main() {
             let start = Instant::now();
             let engine = {
                 let progress = progress.clone();
-                Engine::start(&options.executable, move |_| {
+                Engine::start(&options.executable, options.device, move |_| {
                     progress.fetch_add(1, Ordering::Relaxed);
                 })
                 .await
@@ -291,7 +300,7 @@ async fn main() {
             );
         }
         "crash" => {
-            let engine = Engine::start(&options.executable, |_| {})
+            let engine = Engine::start(&options.executable, options.device, |_| {})
                 .await
                 .expect("the engine starts");
             let translator = OverProtocol {
@@ -343,7 +352,7 @@ async fn main() {
             );
         }
         "cancel" => {
-            let engine = Engine::start(&options.executable, |_| {})
+            let engine = Engine::start(&options.executable, options.device, |_| {})
                 .await
                 .expect("the engine starts");
             let translator = OverProtocol {

@@ -83,10 +83,12 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// Start `executable` and initialize a session with it. `on_progress`
-    /// is called, on the reader thread, for every progress notification.
+    /// Start `executable` and initialize a session with it on `device`.
+    /// `on_progress` is called, on the reader thread, for every progress
+    /// notification.
     pub async fn start(
         executable: impl AsRef<Path>,
+        device: DeviceChoice,
         on_progress: impl Fn(ProgressParams) + Send + 'static,
     ) -> Result<Self, ClientError> {
         let mut child = Command::new(executable.as_ref())
@@ -98,7 +100,7 @@ impl Engine {
         let stdin = child.stdin.take().ok_or(ClientError::Disconnected)?;
         let stdout = child.stdout.take().ok_or(ClientError::Disconnected)?;
         let client = Client::connect(BufReader::new(stdout), stdin, on_progress);
-        let info = client.initialize().await?;
+        let info = client.initialize(device).await?;
         Ok(Self {
             client,
             info,
@@ -201,9 +203,10 @@ impl Client {
         Self { inner }
     }
 
-    pub async fn initialize(&self) -> Result<InitializeResult, ClientError> {
+    pub async fn initialize(&self, device: DeviceChoice) -> Result<InitializeResult, ClientError> {
         let params = InitializeParams {
             protocol_version: PROTOCOL_VERSION,
+            device,
         };
         let receiver = self.send_request(INITIALIZE, &params)?;
         let answer = tokio::time::timeout(Duration::from_secs(30), receiver)

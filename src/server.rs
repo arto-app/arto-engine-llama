@@ -190,6 +190,9 @@ pub fn serve(mut reader: impl BufRead, writer: impl Write + Send + 'static) -> s
                                 data: None,
                             });
                         }
+                        if params.device == DeviceChoice::Cpu {
+                            inference::restrict_to_cpu();
+                        }
                         serde_json::to_value(describe()).map_err(|error| {
                             ResponseError::new(ErrorCode::InternalError, error.to_string())
                         })
