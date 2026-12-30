@@ -1,13 +1,3 @@
-# Checks on every push and pull request.
-#
-# `check` runs what `just ci` runs here: formatting, clippy, the tests.
-# `translate` builds the release executables on the processors Arto's users
-# have (x86_64 Linux and Windows, arm64 Linux) with the repository's build
-# scripts, which end by comparing the CPU floor the executable reports with
-# the flags ggml-cpu was compiled with; then it checks that no Vulkan library
-# is among the dynamic dependencies, fetches the translation model, checks its
-# hash, and translates the first paragraphs of the measuring document over the
-# protocol. The runners have no GPU, so the CPU backend is what answers.
 name: CI
 
 on:
@@ -15,131 +5,78 @@ on:
     branches: [main]
   pull_request:
 
-env:
-  CARGO_TERM_COLOR: always
-  MODEL_URL: https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF/resolve/7de4409f84a9d70e3a5e87b81e84883d49f77b58/plamo-3-translate-0.8b-Q4_0.gguf
-  MODEL_SHA256: 33deed2822f799de4d15bb03bea1ac40efa7d663d9239ee54cc7f65f5ab92917
-  # How many paragraphs of bench/lighthouse.md the smoke test translates.
-  SMOKE_TEXTS: "8"
+# A pull request only needs its latest commit checked. A run on main waits
+# for the one before it instead of cancelling it, so each one finishes and
+# saves the caches that pull requests start from.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
-  check:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: cachix/install-nix-action@v31
-      - run: nix develop -c just ci
-
-  translate:
+  ci:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            name: linux-x86_64
-          - os: ubuntu-24.04-arm
-            name: linux-arm64
-          - os: windows-2025
-            name: windows-x86_64
-    name: translate (${{ matrix.name }})
+        # No macos-latest: its runners are scarce. macOS is checked locally
+        # with `just ci`, and `build` compiles for it on Linux.
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Install the Rust toolchain the repository pins
-        run: rustup show active-toolchain || rustup toolchain install
-
-      - name: Install the Vulkan SDK (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q libvulkan-dev glslc spirv-headers
-
-      - name: Install the Vulkan SDK (Windows)
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v32
+        if: runner.os != 'Windows'
+      # The store the development shell comes from. Only an exact match is
+      # restored, and only main saves, so pull requests cannot evict the
+      # caches each other start from.
+      - uses: nix-community/cache-nix-action@v7
+        if: runner.os != 'Windows'
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.nix', 'flake.lock', 'rust-toolchain.toml') }}
+          save: ${{ github.ref == 'refs/heads/main' }}
+      # Load the development shell (flake.nix) into the job, so the steps
+      # below run the same commands on every OS.
+      - uses: nicknovitski/nix-develop@v1
+        if: runner.os != 'Windows'
+      # Nix does not run on Windows: rustup reads rust-toolchain.toml, and
+      # just runs the recipes with the runner's Git Bash. cargo's checkout of
+      # llama.cpp exceeds 260 characters, so long paths are turned on and the
+      # caches are kept at short paths.
+      - uses: taiki-e/install-action@v2
+        if: runner.os == 'Windows'
+        with:
+          tool: just
+      - name: Make room for llama.cpp's paths (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $installer = Join-Path $env:RUNNER_TEMP 'vulkan_sdk.exe'
-          Invoke-WebRequest -Uri 'https://sdk.lunarg.com/sdk/download/latest/windows/vulkan_sdk.exe' -OutFile $installer -UseBasicParsing
-          $p = Start-Process $installer -ArgumentList @('--accept-licenses', '--default-answer', '--confirm-command', 'install') -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "the Vulkan SDK installer exited with $($p.ExitCode)" }
-          $sdk = Get-ChildItem C:\VulkanSDK | Sort-Object Name | Select-Object -Last 1
-          Add-Content $env:GITHUB_ENV "VULKAN_SDK=$($sdk.FullName)"
-          Add-Content $env:GITHUB_PATH (Join-Path $sdk.FullName 'Bin')
-
-      - name: Build (Linux)
-        if: runner.os == 'Linux'
-        run: sh scripts/build.sh
-
-      - name: Build (Windows)
-        if: runner.os == 'Windows'
-        shell: cmd
-        # cargo's checkout of llama.cpp exceeds 260 characters, so long paths
-        # are turned on and the caches are kept at short paths.
-        env:
-          CARGO_HOME: C:\c
-          CARGO_TARGET_DIR: C:\t
-        run: |
           reg add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t REG_DWORD /d 1 /f
           git config --global core.longpaths true
-          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set "VCVARS_DIR=%%i\VC\Auxiliary\Build"
-          call scripts\build.cmd x64
-          mkdir target\release
-          copy C:\t\release\arto-engine-llama.exe target\release\
-          copy C:\t\release\bench.exe target\release\
-
-      - name: No Vulkan library among the dependencies (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          ldd target/release/arto-engine-llama
-          if ldd target/release/arto-engine-llama | grep -i vulkan; then
-            echo "the executable links a Vulkan library" >&2
-            exit 1
-          fi
-          ls -l target/release/arto-engine-llama
-
-      - name: No Vulkan library among the dependencies (Windows)
-        if: runner.os == 'Windows'
-        shell: cmd
-        run: |
-          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
-          dumpbin /dependents target\release\arto-engine-llama.exe
-          dumpbin /dependents target\release\arto-engine-llama.exe | findstr /i "vulkan vcruntime msvcp" && exit /b 1
-          exit /b 0
-
-      - name: Restore the translation model
-        id: model
-        uses: actions/cache@v4
+          Add-Content $env:GITHUB_ENV 'CARGO_HOME=C:\c'
+          Add-Content $env:GITHUB_ENV 'CARGO_TARGET_DIR=C:\t'
+          Add-Content $env:GITHUB_PATH 'C:\c\bin'
+      - uses: Swatinem/rust-cache@v2
         with:
-          path: models/plamo-3-translate-0.8b-Q4_0.gguf
-          key: model-plamo-3-translate-0.8b-Q4_0-${{ env.MODEL_SHA256 }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: just ci
+      - run: just licenses-check
+        if: runner.os != 'Windows'
+      - run: just workflows
+        if: runner.os != 'Windows'
 
-      - name: Fetch the translation model
-        if: steps.model.outputs.cache-hit != 'true'
-        shell: bash
-        run: |
-          mkdir -p models
-          curl --fail --location --retry 3 --output models/plamo-3-translate-0.8b-Q4_0.gguf "$MODEL_URL"
+  build:
+    uses: ./.github/workflows/build.yml
+    with:
+      version: 0.0.0-ci
 
-      - name: Check the model's hash
-        shell: bash
-        run: |
-          if command -v sha256sum >/dev/null; then
-            echo "$MODEL_SHA256  models/plamo-3-translate-0.8b-Q4_0.gguf" | sha256sum --check
-          else
-            echo "$MODEL_SHA256 *models/plamo-3-translate-0.8b-Q4_0.gguf" | shasum -a 256 --check
-          fi
-
-      - name: Translate the first paragraphs over the protocol
-        shell: bash
-        run: |
-          target/release/bench --mode engine --engine target/release/arto-engine-llama \
-            --model models/plamo-3-translate-0.8b-Q4_0.gguf --doc bench/lighthouse.md \
-            --runs 1 --limit "$SMOKE_TEXTS" --timeout 600 --out smoke | tee smoke/summary.jsonl
-          sh scripts/check-smoke.sh smoke "$SMOKE_TEXTS"
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: smoke-${{ matrix.name }}
-          path: smoke/
+  # The package `nix run github:arto-app/arto-engine-llama` builds, from the
+  # archive GitHub serves — the only source with VERSION filled in.
+  nix:
+    uses: lambdalisue/nix-github-release/.github/workflows/build.yml@v0.1.4
+    with:
+      runners: '["ubuntu-latest", "ubuntu-24.04-arm"]'

@@ -27,20 +27,29 @@ test:
 stamp-check:
     tmp=$(mktemp -d) && cp Cargo.toml Cargo.lock "$tmp" && perl scripts/stamp-version.pl 0.0.0-ci "$tmp"
 
+# Write THIRD-PARTY-LICENSES, which the executable carries, from the dependencies.
+licenses:
+    cargo about generate --locked --all-features -o THIRD-PARTY-LICENSES about.hbs
+
+# Fail when THIRD-PARTY-LICENSES no longer matches the dependencies.
+licenses-check:
+    tmp=$(mktemp) && cargo about generate --locked --all-features -o "$tmp" about.hbs && diff -u THIRD-PARTY-LICENSES "$tmp"
+
 # Check the workflow files.
 workflows:
     actionlint
     zizmor --offline --min-severity low .github
 
-# Build the executable for a target and put it in dist/ under its asset name.
-dist target suffix=(if target =~ "-windows-" { ".exe" } else { "" }) features=(if target =~ "-(linux|windows)-" { "--features vulkan" } else { "" }):
-    cargo build --release --locked --target {{ target }} -p arto-engine-llama --bin arto-engine-llama {{ features }}
+# Build a target with scripts/build.sh and put it in dist/ under its asset name.
+[unix]
+dist target:
+    sh scripts/build.sh --target {{ target }}
     mkdir -p dist
-    cp target/{{ target }}/release/arto-engine-llama{{ suffix }} dist/arto-engine-llama-{{ target }}{{ suffix }}
+    cp target/{{ target }}/release/arto-engine-llama dist/arto-engine-llama-{{ target }}
 
 # Write dist/arto-extension.json from the executables in dist/.
 manifest version:
     cargo run --locked -p xtask -- manifest {{ version }} dist
 
-# Everything CI runs, but for `workflows`, which it runs beside this.
+# Everything CI runs, but for `licenses-check` and `workflows`, which it runs beside this.
 ci: fmt-check lint test stamp-check

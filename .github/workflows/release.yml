@@ -1,0 +1,57 @@
+name: Release
+
+# Publishing a GitHub Release starts this: it builds the executables from the
+# tag, writes arto-extension.json and attaches them.
+#
+# Arto installs from the latest release that is not a pre-release, so publish
+# it as a pre-release: Arto goes on seeing the one before until every file is
+# attached, and the last step here then makes this one the latest. A tag with
+# a pre-release part (v1.2.0-rc.1) stays a pre-release.
+#
+# The tag is the only record of the version. `version` in Cargo.toml is a
+# placeholder that each job stamps from the tag before it builds.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ github.event.release.tag_name }}
+
+  attach:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-assets
+          path: dist
+      # The manifest goes last, so it never names a file that is not there.
+      # --clobber keeps a re-run from failing on a file already attached.
+      - name: Attach the files
+        run: |
+          gh release upload "$TAG" dist/arto-engine-llama-* --clobber
+          gh release upload "$TAG" dist/arto-extension.json --clobber
+      - name: Make it the latest release
+        if: ${{ !contains(github.event.release.tag_name, '-') }}
+        run: gh release edit "$TAG" --prerelease=false --latest
+
+  # The flake as `nix run github:arto-app/arto-engine-llama/vX.Y.Z` fetches
+  # it, from the archive GitHub serves for the tag.
+  nix:
+    uses: lambdalisue/nix-github-release/.github/workflows/build.yml@v0.1.4
+    with:
+      ref: ${{ github.event.release.tag_name }}
+      runners: '["ubuntu-latest", "ubuntu-24.04-arm"]'

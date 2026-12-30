@@ -1,0 +1,306 @@
+name: Build
+
+# Everything a release attaches: the executable for each system and the
+# manifest that names them. CI calls it with a placeholder version and the
+# release with its tag, so a pull request runs all that a release will.
+# Every job starts without a cache for what it builds: what comes out may be
+# released, and nothing a pull request wrote may reach that. The model the
+# smoke test runs is cached, since its hash is checked each time.
+#
+# On Linux and Windows each executable is built by the repository's build
+# script, which sets the CPU floor and the Vulkan backend and compares the
+# floor the executable reports with the flags ggml-cpu was compiled with.
+# Then the job checks what the executable depends on, starts it, and has it
+# answer a short chat over the protocol with a small Apache-2.0 model, on
+# the CPU: the runners have no GPU. On Linux that runs in a plain Ubuntu
+# container, which has neither a Vulkan loader nor anything newer than the
+# glibc Arto itself needs.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The version to build as; a leading "v" is dropped
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ inputs.version }}
+  # Qwen2.5-0.5B-Instruct, Apache-2.0: a model whose license lets CI fetch
+  # and run it. PLaMo, which the translation lens uses, is under a license
+  # that asks more of its users, so the smoke test is a chat rather than a
+  # translation.
+  MODEL_URL: https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf
+  MODEL_SHA256: 74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db
+  MODEL_FILE: models/qwen2.5-0.5b-instruct-q4_k_m.gguf
+  # How many paragraphs of bench/lighthouse.md the smoke test answers.
+  SMOKE_TEXTS: "8"
+  # The glibc of Arto's own Linux build, which the executable may not exceed.
+  GLIBC_MAX: "2.39"
+  # Over 128 MiB cannot be an extension at all; over this is worth a look.
+  SIZE_MAX_MIB: "64"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  linux:
+    name: build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 24.04 is what Arto's own Linux build is made on, so the engine
+          # needs no newer glibc than Arto does.
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      TARGET: ${{ matrix.target }}
+    # rustup, not Nix, so an executable never refers into /nix/store.
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - name: Install the Rust toolchain the repository pins
+        run: rustup show active-toolchain || rustup toolchain install
+      # The headers, the loader's import library and glslc: llama-cpp-sys-2
+      # puts -lvulkan on the link line even though the executable looks the
+      # loader up at run time.
+      - name: Install the Vulkan SDK
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libvulkan-dev glslc spirv-headers
+      - run: perl scripts/stamp-version.pl "${VERSION#v}"
+      - run: just dist "$TARGET"
+      - name: Check what it depends on
+        run: |
+          executable=dist/arto-engine-llama-"$TARGET"
+          ldd "$executable"
+          if ldd "$executable" | grep -i vulkan; then
+            echo "the executable links a Vulkan library" >&2
+            exit 1
+          fi
+          glibc=$(objdump -T "$executable" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1)
+          echo "needs glibc $glibc"
+          [ "$(printf '%s\n' "$glibc" "$GLIBC_MAX" | sort -V | tail -1)" = "$GLIBC_MAX" ]
+          size=$(stat -c %s "$executable")
+          echo "size $size bytes"
+          [ "$size" -lt $((SIZE_MAX_MIB * 1024 * 1024)) ]
+      - name: Restore the model
+        id: model
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.MODEL_FILE }}
+          key: model-${{ env.MODEL_SHA256 }}
+      - name: Fetch the model
+        if: steps.model.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p models
+          curl --fail --location --retry 3 --output "$MODEL_FILE" "$MODEL_URL"
+      - name: Check the model's hash
+        run: echo "$MODEL_SHA256  $MODEL_FILE" | sha256sum --check
+      # Plain Ubuntu 24.04: no Vulkan loader, so the engine must start all
+      # the same and answer on the CPU, and no library newer than Arto's
+      # users have.
+      - name: Start it and answer a chat on the CPU, in a plain Ubuntu
+        run: |
+          mkdir -p smoke
+          docker run --rm -v "$PWD:/work" -w /work -e VERSION -e TARGET -e MODEL_FILE -e SMOKE_TEXTS ubuntu:24.04 bash -euo pipefail -c '
+            executable=dist/arto-engine-llama-"$TARGET"
+            "$executable" --help
+            answer=$("$executable" --version)
+            echo "$answer"
+            [[ "$answer" == "arto-engine-llama ${VERSION#v} (cpu floor "* ]]
+            "$executable" --licenses | head -5
+            target/"$TARGET"/release/bench --mode engine --task chat --engine "$executable" \
+              --model "$MODEL_FILE" --doc bench/lighthouse.md \
+              --runs 1 --limit "$SMOKE_TEXTS" --timeout 600 --out smoke | tee smoke/summary.jsonl
+          '
+          sh scripts/check-smoke.sh smoke "$SMOKE_TEXTS" chat
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: smoke-${{ matrix.target }}
+          path: smoke/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: executable-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  windows:
+    name: build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-pc-windows-msvc, os: windows-latest, arch: x64, sdk: windows }
+          - { target: aarch64-pc-windows-msvc, os: windows-11-arm, arch: arm64, sdk: warm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      TARGET: ${{ matrix.target }}
+      ARCH: ${{ matrix.arch }}
+      # cargo's checkout of llama.cpp exceeds 260 characters, so the caches
+      # are kept at short paths and long paths are turned on.
+      CARGO_HOME: C:\c
+      CARGO_TARGET_DIR: C:\t
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Make room for llama.cpp's paths
+        shell: pwsh
+        run: |
+          reg add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t REG_DWORD /d 1 /f
+          git config --global core.longpaths true
+          Add-Content $env:GITHUB_PATH 'C:\c\bin'
+      - name: Install the Rust toolchain the repository pins
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Install the Vulkan SDK
+        shell: pwsh
+        env:
+          SDK: ${{ matrix.sdk }}
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'vulkan_sdk.exe'
+          Invoke-WebRequest -Uri "https://sdk.lunarg.com/sdk/download/latest/$env:SDK/vulkan_sdk.exe" -OutFile $installer -UseBasicParsing
+          $p = Start-Process $installer -ArgumentList @('--accept-licenses', '--default-answer', '--confirm-command', 'install') -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the Vulkan SDK installer exited with $($p.ExitCode)" }
+          $sdk = Get-ChildItem C:\VulkanSDK | Sort-Object Name | Select-Object -Last 1
+          Add-Content $env:GITHUB_ENV "VULKAN_SDK=$($sdk.FullName)"
+          Add-Content $env:GITHUB_PATH (Join-Path $sdk.FullName 'Bin')
+      - run: perl scripts/stamp-version.pl "${VERSION#v}"
+      # The compiler comes from the runner's Visual Studio, found with
+      # vswhere; the script takes clang-cl and Ninja from PATH.
+      - name: Build
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $env:VCVARS_DIR = "$vs\VC\Auxiliary\Build"
+          cmd /c "scripts\build.cmd $env:ARCH"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item C:\t\release\arto-engine-llama.exe "dist\arto-engine-llama-$env:TARGET.exe"
+      - name: Check what it depends on
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Host$env:ARCH\$env:ARCH\dumpbin.exe" | Select-Object -Last 1
+          $dependents = & $dumpbin /dependents "dist\arto-engine-llama-$env:TARGET.exe"
+          $dependents
+          if ($dependents -match 'vulkan|vcruntime|msvcp') { throw 'the executable depends on a Vulkan library or the dynamic C runtime' }
+      - name: Check its size
+        run: |
+          size=$(stat -c %s dist/arto-engine-llama-"$TARGET".exe)
+          echo "size $size bytes"
+          [ "$size" -lt $((SIZE_MAX_MIB * 1024 * 1024)) ]
+      - name: Restore the model
+        id: model
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.MODEL_FILE }}
+          key: model-${{ env.MODEL_SHA256 }}
+      - name: Fetch the model
+        if: steps.model.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p models
+          curl --fail --location --retry 3 --output "$MODEL_FILE" "$MODEL_URL"
+      - name: Check the model's hash
+        run: echo "$MODEL_SHA256 *$MODEL_FILE" | sha256sum --check
+      # The runner has no GPU, and with no graphics driver no Vulkan loader
+      # either, so the engine must find its way to the CPU.
+      - name: Start it and answer a chat on the CPU
+        run: |
+          executable=dist/arto-engine-llama-"$TARGET".exe
+          "$executable" --help
+          answer=$("$executable" --version)
+          echo "$answer"
+          [[ "$answer" == "arto-engine-llama ${VERSION#v} (cpu floor "* ]]
+          "$executable" --licenses | head -5
+          mkdir -p smoke
+          C:/t/release/bench.exe --mode engine --task chat --engine "$executable" \
+            --model "$MODEL_FILE" --doc bench/lighthouse.md \
+            --runs 1 --limit "$SMOKE_TEXTS" --timeout 600 --out smoke | tee smoke/summary.jsonl
+          sh scripts/check-smoke.sh smoke "$SMOKE_TEXTS" chat
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: smoke-${{ matrix.target }}
+          path: smoke/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: executable-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  # On Linux, as hosted macOS runners are scarce. Nothing here can run the
+  # result; whether it starts on a Mac is tried by hand on the file.
+  macos:
+    name: build (aarch64-apple-darwin)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v32
+      - uses: nicknovitski/nix-develop@v1
+        with:
+          arguments: .#cross
+      - run: perl scripts/stamp-version.pl "${VERSION#v}"
+      - run: just dist aarch64-apple-darwin
+      # The linker comes from Nix, and a library it had taken from there would
+      # be missing on every Mac.
+      - name: Check that it needs only what macOS has
+        run: |
+          libraries="$(llvm-otool -L dist/arto-engine-llama-aarch64-apple-darwin | tail -n +2)"
+          echo "$libraries"
+          [ -n "$libraries" ]
+          if grep -vE '^[[:space:]]+(/usr/lib/|/System/Library/)' <<<"$libraries"; then
+            echo "the executable needs a library that is not part of macOS" >&2
+            exit 1
+          fi
+          size=$(stat -c %s dist/arto-engine-llama-aarch64-apple-darwin)
+          echo "size $size bytes"
+          [ "$size" -lt $((SIZE_MAX_MIB * 1024 * 1024)) ]
+      - uses: actions/upload-artifact@v7
+        with:
+          name: executable-aarch64-apple-darwin
+          path: dist/*
+          if-no-files-found: error
+
+  # One job writes the manifest, from exactly the bytes that get attached. It
+  # refuses an executable of the wrong system and an unsigned macOS one.
+  manifest:
+    needs: [linux, windows, macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - name: Install the Rust toolchain the repository pins
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: executable-*
+          path: dist
+          merge-multiple: true
+      - run: just manifest "$VERSION"
+      - run: cat dist/arto-extension.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-assets
+          path: dist/*
+          if-no-files-found: error

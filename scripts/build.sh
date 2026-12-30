@@ -17,10 +17,17 @@ if [ "${1:-}" = "--target" ]; then
   target=$2
   shift 2
 fi
-os=$(uname -s)
 host=$(uname -m)
 arch=${target%%-*}
 [ -n "$arch" ] || arch=$host
+# The target decides the backend and the floor, so a macOS executable built on
+# Linux gets Metal rather than Vulkan.
+case "$target" in
+  *-apple-*) os=Darwin ;;
+  *-linux-*) os=Linux ;;
+  "") os=$(uname -s) ;;
+  *) echo "build.sh: no rule for target $target" >&2; exit 2 ;;
+esac
 features=
 [ "$os" = Linux ] && features=vulkan
 case "$arch" in

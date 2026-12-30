@@ -16,8 +16,11 @@
 
   outputs =
     {
+      self,
       nixpkgs,
       rust-overlay,
+      crane,
+      nix-github-release,
       ...
     }:
     let
@@ -34,8 +37,92 @@
           overlays = [ (import rust-overlay) ];
         };
       rustFor = pkgs: pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+      # What llama.cpp needs at build time beyond the Rust toolchain: CMake,
+      # and on Linux the Vulkan headers, the loader's import library and the
+      # shader compiler. The executable does not link the loader; it looks
+      # for it at run time (src/vulkan.rs).
+      llamaBuildInputs =
+        pkgs:
+        [ pkgs.cmake ]
+        ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+          pkgs.vulkan-headers
+          pkgs.vulkan-loader
+          pkgs.shaderc
+        ];
+      # The CPU floor, as scripts/build.sh sets it: see src/floor.rs.
+      floorFor =
+        pkgs:
+        if pkgs.stdenv.hostPlatform.isLinux && pkgs.stdenv.hostPlatform.isAarch64 then
+          {
+            GGML_CPU_ARM_ARCH = "armv8.2-a+dotprod";
+            CMAKE_TOOLCHAIN_FILE = "${./cmake/linux-arm64-floor.cmake}";
+          }
+        else if pkgs.stdenv.hostPlatform.isx86_64 then
+          {
+            GGML_SSE42 = "ON";
+            GGML_AVX = "ON";
+            GGML_AVX2 = "ON";
+            GGML_BMI2 = "ON";
+            GGML_FMA = "ON";
+            GGML_F16C = "ON";
+          }
+        else
+          { };
     in
     {
+      packages = forAllSystems (
+        system:
+        let
+          pkgs = pkgsFor system;
+          inherit (pkgs) lib;
+          craneLib = (crane.mkLib pkgs).overrideToolchain rustFor;
+          # The tag this flake was fetched at, from VERSION; see
+          # github:lambdalisue/nix-github-release.
+          version = nix-github-release.lib.version { inherit self; };
+          build = {
+            pname = "arto-engine-llama";
+            # Cargo.toml's placeholder, so the dependency layer stays cached
+            # across releases; the package itself is stamped with the version.
+            version = "0.0.0";
+            src = lib.fileset.toSource {
+              root = ./.;
+              fileset = lib.fileset.unions [
+                ./Cargo.toml
+                ./Cargo.lock
+                ./build.rs
+                ./THIRD-PARTY-LICENSES
+                ./src
+                ./tests
+                ./cmake
+                ./xtask
+              ];
+            };
+            cargoExtraArgs =
+              "--locked -p arto-engine-llama --bin arto-engine-llama"
+              + lib.optionalString pkgs.stdenv.hostPlatform.isLinux " --features vulkan";
+            strictDeps = true;
+            nativeBuildInputs = llamaBuildInputs pkgs;
+            buildInputs = lib.optionals pkgs.stdenv.hostPlatform.isDarwin [ pkgs.libiconv ];
+            # The tests run in CI and with `just test`.
+            doCheck = false;
+          }
+          // floorFor pkgs;
+          arto-engine-llama = craneLib.buildPackage (
+            nix-github-release.lib.stampCargo { inherit pkgs version; } (
+              build
+              // {
+                cargoArtifacts = craneLib.buildDepsOnly build;
+                meta.mainProgram = "arto-engine-llama";
+              }
+            )
+          );
+        in
+        {
+          inherit arto-engine-llama;
+          default = arto-engine-llama;
+        }
+      );
+
       devShells = forAllSystems (
         system:
         let
@@ -47,15 +134,13 @@
             packages = [
               rust
               pkgs.just
-              pkgs.cmake # llama.cpp
               pkgs.nixfmt
+              pkgs.cargo-about # `just licenses`
+              pkgs.actionlint # `just workflows`
+              pkgs.zizmor # `just workflows`
             ]
-            ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isDarwin [ pkgs.libiconv ]
-            ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
-              pkgs.vulkan-headers
-              pkgs.vulkan-loader
-              pkgs.shaderc # glslc, for the Vulkan shaders
-            ];
+            ++ llamaBuildInputs pkgs
+            ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isDarwin [ pkgs.libiconv ];
             # Nix sets DEVELOPER_DIR to its own SDK, which has no Metal
             # compiler; llama.cpp embeds the shader source and compiles it
             # at run time instead.
@@ -63,6 +148,54 @@
               unset DEVELOPER_DIR
             '';
           };
+
+          # Compile and link for macOS on Linux (`just dist aarch64-apple-darwin`),
+          # the way Arto compiles its own macOS app: against Apple's SDK, with
+          # lld, which signs what it links for arm64 ad hoc. CMake builds
+          # llama.cpp with the same compiler, since the cmake crate takes it
+          # from CC_aarch64_apple_darwin.
+          cross =
+            let
+              llvm = pkgs.llvmPackages;
+              # The compiler without its Nix wrapper, which would add the
+              # host's headers and libraries. Options from a configuration
+              # file, as clang does not warn there of one a call has no use
+              # for, such as the linker of a compile.
+              clangConfig = pkgs.writeText "darwin-clang.cfg" ''
+                --target=arm64-apple-darwin
+                -resource-dir ${llvm.clang}/resource-root
+                -fuse-ld=lld
+                -B${llvm.lld}/bin
+              '';
+              clang = pkgs.writeShellScript "darwin-clang" ''
+                exec ${llvm.clang-unwrapped}/bin/clang --config=${clangConfig} "$@"
+              '';
+              clangxx = pkgs.writeShellScript "darwin-clang++" ''
+                exec ${llvm.clang-unwrapped}/bin/clang++ --config=${clangConfig} "$@"
+              '';
+            in
+            pkgs.mkShell {
+              packages = [
+                (rust.override { targets = [ "aarch64-apple-darwin" ]; })
+                llvm.llvm # `llvm-otool`, which the build workflow checks with
+                pkgs.just
+                pkgs.cmake
+              ];
+              CC_aarch64_apple_darwin = clang;
+              CXX_aarch64_apple_darwin = clangxx;
+              AR_aarch64_apple_darwin = "${llvm.llvm}/bin/llvm-ar";
+              RANLIB_aarch64_apple_darwin = "${llvm.llvm}/bin/llvm-ranlib";
+              CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER = clang;
+              SDKROOT = pkgs.runCommand "macos-sdk-26.1" { } ''
+                mkdir -p "$out"
+                tar -xJf ${
+                  pkgs.fetchurl {
+                    url = "https://github.com/joseluisq/macosx-sdks/releases/download/26.1/MacOSX26.1.sdk.tar.xz";
+                    sha256 = "beee7212d265a6d2867d0236cc069314b38d5fb3486a6515734e76fa210c784c";
+                  }
+                } --strip-components=1 -C "$out"
+              '';
+            };
         }
       );
 
