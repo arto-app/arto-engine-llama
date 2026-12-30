@@ -58,11 +58,26 @@ requests that were in flight are answered from there rather than failed.
 The GPU is not tried again in that process; `backend` in the next
 `initialize` of a new engine says what it chose.
 
+That fallback was made to happen in the Linux machine, with lavapipe as
+the GPU and a Vulkan layer that fails `vkAllocateMemory` on demand
+(`scripts/vulkan-fault`): the weights refused, the context's compute buffer
+refused, and an allocation refused during the first decode. The first two
+ended with every text translated on the CPU; the third took the process
+down, which is what the restart below is for. The record is
+`bench/results/2026-12-30-linux-arm64-vm-vulkan-fault.txt`.
+
 A driver can also take the whole process down (ggml aborts on a Vulkan
 error it does not expect, and a device lost mid-decode is one). Arto then
 sees the process gone, as it does for any crash, and starts the engine
 again with `"device": "cpu"`: the model is loaded on the CPU and no GPU
-code runs for the model. The `devices` list in the answer still names the
+code runs for the model. For that the engine hands llama.cpp an empty
+device list, not merely zero offloaded layers: with the list unset,
+llama.cpp still creates a backend for every GPU and gives it the batched
+matrix products of a prompt, weights on the CPU or not. The fault layer
+showed it: a `cpu` engine's context failed on the same Vulkan allocation
+as the `auto` one's, and a fallback that had reached the CPU was still
+taking 220 s for 20 texts on lavapipe, against 1.7 s once the list was
+empty. The `devices` list in the answer still names the
 GPU, since ggml enumerates devices on its own before the choice is read.
 
 ### Errors
@@ -247,6 +262,7 @@ run's translations in the `-translation.txt` beside it.
 | The same page translated twice by the same build on the same machine | 263 of 301 paragraphs identical between the two dotprod runs, 262 against the one request; the rest differ in word choice (快晴 against 晴れた, 海図 against 港図). With sixteen requests in flight a text is decoded beside different neighbours each run, and the CPU backend's result depends on the batch. 264 of 301 identical to the Mac's Metal page | the emulated x64 run below: 267 of 301 identical to the Mac's, 260 to the Linux dotprod run |
 | A processor below the floor (`qemu-aarch64 -cpu cortex-a53` running the dotprod build) | `initialize` answers `-32024`, "this processor lacks lse, dotprod; the CPU backend was compiled for armv8.2-a+dotprod"; no illegal instruction | |
 | The x86_64 executables, built by `scripts/build.sh --target x86_64-unknown-linux-gnu` and `scripts\build.cmd x64`, laid out as a kit (`bin/`, `bench/lighthouse.md`, `scripts/measure.*`, a README) | `--version` and `initialize` (backend `cpu`) answer under qemu-user; not run further | `measure.ps1` ran to the end under x64 emulation on the arm64 machine: 500 s, 415 s, 518 s for the 301 texts, about 3.3 times the native arm64 build's; first 8.2–9.0 s; cold 11.8 s; crash 4.1 ms, 301 `Disconnected`; 150 cancelled, 150 answered; the one request of 301 texts hit the 120 s limit, which is what exposed it. Again with 900 s allowed and bench reporting failures: 423 s, 453 s, 641 s; the one request 614 s, no failure; crash 4.3 ms; 150 cancelled, 150 answered. Emulated times swing by half from run to run |
+| Vulkan failing at each stage (`scripts/vulkan-fault/run.sh`, lavapipe as the GPU) | the weights refused: the CPU answered the 20 texts, 1.67 s, no failure; the compute buffer refused at context creation: the same, 1.61 s; an allocation refused during the first decode: the process died (ggml-vulkan does not catch that one) and bench saw the engine gone; `--device cpu` with every Vulkan allocation refused: 20 texts in 1.61 s and no allocation asked for | not tried |
 | Crash mid-page | settled in 5.7 ms, 20 requests `Disconnected` | 3.2 ms, 20 `Disconnected` |
 | Cancelling half a page | 10 cancelled, the kept 9 answered, a request after it answered | 10 cancelled, the kept 9 answered, a request after it answered (with the six-thread engine the kept ones had still been waiting at the 120 s timeout) |
 | Client gone | the engine exits within 3 s of its stdin closing | |
@@ -317,6 +333,8 @@ Still to do:
 - glibc floor: the Linux executable needs the versions in the table above;
   building on the oldest supported distribution, or linking `libstdc++`
   statically (`-static-libstdc++ -static-libgcc`), keeps that from moving.
+- `scripts/vulkan-fault/run.sh` on the Linux runners (lavapipe comes with
+  `mesa-vulkan-drivers`), so that the fallback to the CPU stays exercised.
 - Peak memory on Windows: bench reads it through `getrusage` and reports
   none there; a `GetProcessMemoryInfo` path is needed before a Windows GPU
   run can say what the Vulkan backend costs.
@@ -326,7 +344,10 @@ Still to do:
 `bench` drives the engine the way Arto's page does: one text a request,
 sixteen in flight. `--mode inproc` calls the same inference module in its
 own process, which is what Arto's built-in engine does; `--mode engine`
-starts the executable and speaks the protocol with it.
+starts the executable and speaks the protocol with it. `scripts/vulkan-fault`
+holds a Vulkan layer and a runner that make the GPU path fail at the load,
+at the context and at the first decode, and check that the CPU finishes
+(see Devices above).
 
 ```sh
 perl scripts/generate-document.pl 300 > bench/lighthouse.md

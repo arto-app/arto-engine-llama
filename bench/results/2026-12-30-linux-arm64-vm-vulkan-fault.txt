@@ -1,0 +1,59 @@
+Vulkan faults injected through lavapipe on 2026-12-30, Debian 13 arm64 VM, 4 cores.
+Layer: scripts/vulkan-fault (VK_LAYER_ARTO_fault fails vkAllocateMemory on demand);
+GGML_VK_VISIBLE_DEVICES=0 makes llvmpipe the GPU. Engine built by scripts/build.sh
+after the CPU load started passing an empty device list to llama.cpp.
+
+=== log-run: ARTO_VK_FAULT_LOG=1 (nothing fails; one text, to read the allocation map)
+  [fault layer] min_bytes=0 after_bytes=0
+  [fault layer] vkAllocateMemory 316561408 bytes (total so far 0) -> ok
+  INFO arto_engine_llama::inference: loaded the model device=llvmpipe (LLVM 19.1.7, 128 bits) backend=Vulkan
+  [fault layer] vkAllocateMemory 3440672 bytes (total so far 316561408) -> ok
+  [fault layer] vkAllocateMemory 8388608 bytes (total so far 320002080) -> ok
+  [fault layer] vkAllocateMemory 58720256 bytes (total so far 328390688) -> ok
+  [fault layer] vkAllocateMemory 67133440 bytes (total so far 387110944) -> ok
+  [fault layer] vkAllocateMemory 226496544 bytes (total so far 454244384) -> ok
+  [fault layer] vkAllocateMemory 1024 bytes (total so far 680740928) -> ok
+  [fault layer] vkAllocateMemory 16640 bytes (total so far 680741952) -> ok
+  {"coldMs":3538.914494,"failed":0,"firstMs":3342.030726,"mode":"engine","run":1,"texts":1,"totalMs":3342.047559}
+  {"failed":0,"mode":"engine","run":"all-in-one","texts":1,"totalMs":3253.004606}
+  {"clientPeakRssBytes":12931072,"mode":"engine","peakRssBytes":1210363904}
+
+=== load-fails: ARTO_VK_FAULT_MIN_BYTES=300000000 (the weights cannot be allocated on the GPU)
+  [fault layer] min_bytes=300000000 after_bytes=0
+  [fault layer] vkAllocateMemory 316561408 bytes (total so far 0) -> VK_ERROR_OUT_OF_DEVICE_MEMORY
+  [fault layer] vkAllocateMemory 316561408 bytes (total so far 0) -> VK_ERROR_OUT_OF_DEVICE_MEMORY
+  ERROR load_from_file: llama-cpp-2: failed to allocate Vulkan0 buffer of size 316561408
+  ERROR load_from_file: llama-cpp-2: error loading model: unable to allocate Vulkan0 buffer
+  WARN arto_engine_llama::inference: the GPU failed; the CPU answers from now on error=The model cannot be loaded: null result from llama cpp
+  INFO arto_engine_llama::inference: loaded the model device=CPU backend=CPU
+  {"coldMs":1136.445571,"failed":0,"firstMs":456.903395,"mode":"engine","run":1,"texts":20,"totalMs":1667.2099739999999}
+  {"failed":0,"mode":"engine","run":"all-in-one","texts":20,"totalMs":1703.750372}
+  {"clientPeakRssBytes":13004800,"mode":"engine","peakRssBytes":1221480448}
+
+=== context-fails: ARTO_VK_FAULT_AFTER_BYTES=400000000 (the weights fit, the compute buffer does not)
+  [fault layer] min_bytes=0 after_bytes=400000000
+  INFO arto_engine_llama::inference: loaded the model device=llvmpipe (LLVM 19.1.7, 128 bits) backend=Vulkan
+  [fault layer] vkAllocateMemory 67133440 bytes (total so far 387110944) -> VK_ERROR_OUT_OF_DEVICE_MEMORY
+  [fault layer] vkAllocateMemory 67133440 bytes (total so far 387110944) -> VK_ERROR_OUT_OF_DEVICE_MEMORY
+  ERROR llama-cpp-2: failed to allocate Vulkan0 buffer of size 67133440
+  ERROR llama-cpp-2: failed to allocate compute buffers
+  ERROR llama-cpp-2: failed to initialize the context: failed to allocate compute pp buffers
+  WARN arto_engine_llama::inference: the GPU failed; the CPU answers from now on error=Inference failed: null reference from llama.cpp
+  INFO arto_engine_llama::inference: loaded the model device=CPU backend=CPU
+  {"coldMs":1270.321013,"failed":0,"firstMs":478.12252,"mode":"engine","run":1,"texts":20,"totalMs":1607.7802490000001}
+  {"failed":0,"mode":"engine","run":"all-in-one","texts":20,"totalMs":1608.932821}
+  {"clientPeakRssBytes":12857344,"mode":"engine","peakRssBytes":1221918720}
+
+=== decode-fails: ARTO_VK_FAULT_AFTER_BYTES=680740928 (everything fits until the first decode)
+  [fault layer] min_bytes=0 after_bytes=680740928
+  INFO arto_engine_llama::inference: loaded the model device=llvmpipe (LLVM 19.1.7, 128 bits) backend=Vulkan
+  [fault layer] vkAllocateMemory 1024 bytes (total so far 680740928) -> VK_ERROR_OUT_OF_DEVICE_MEMORY
+  [fault layer] vkAllocateMemory 1024 bytes (total so far 680740928) -> VK_ERROR_OUT_OF_DEVICE_MEMORY
+  thread 'main' (53510) panicked at src/bin/bench.rs:291:18:
+  the warm-up translates: "the engine is no longer running"
+
+=== cpu-asked: ARTO_VK_FAULT_MIN_BYTES=1 with --device cpu (Arto's restart after a crash)
+  INFO arto_engine_llama::inference: loaded the model device=CPU backend=CPU
+  {"coldMs":628.054699,"failed":0,"firstMs":477.35675399999997,"mode":"engine","run":1,"texts":20,"totalMs":1612.508169}
+  {"failed":0,"mode":"engine","run":"all-in-one","texts":20,"totalMs":1681.953147}
+  {"clientPeakRssBytes":12873728,"mode":"engine","peakRssBytes":1179533312}
